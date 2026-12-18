@@ -76,6 +76,10 @@ defaults to off, so no informer brings other Secrets into its memory.
   reading the Secret or calling Stalwart. `TestNewClient` and `TestConnectRefusesBeforeAnyCall`
   guard it. A `ProviderConfig` is only looked up in the managed resource's own namespace, and its
   Secret in the `ProviderConfig`'s.
+- **The URL and the key change separately.** `--server-url` is a flag and the key is a Secret, so a
+  server move that changes one before the other sends one server's key to the other. The README's
+  Operate section says to pause every `Setting` (`crossplane.io/paused`) first: the managed
+  reconciler returns for a paused resource before `Connect`, which reads the key.
 - **Delete changes nothing in Stalwart, and deletion never waits on it.** A singleton cannot be
   deleted. The `Setting` connector leaves `Deletes` false, so a resource being deleted gets a client
   that reports it gone without calling Stalwart, and the finalizer comes off even when the server or

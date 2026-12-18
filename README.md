@@ -181,6 +181,13 @@ API key, property value, request URL or body, and puts none in conditions or eve
 change names the error type and the refused properties, never the server's description, which may
 quote a value.
 
+The server URL is a flag of the provider and the API key is in a Secret, so the two change
+separately. While only one of them has changed, the provider sends one server's key to the other,
+even just to observe. To move the provider to another server, first pause every `Setting` with the
+`crossplane.io/paused: "true"` annotation: a paused resource never reads its key or calls the
+server. Then change both the URL and the Secret, wait until the new provider pod runs, and remove
+the annotations.
+
 ## Contribute
 
 Build and test with `make` (see [`AGENTS.md`](AGENTS.md) for the layout and the checks a change must
