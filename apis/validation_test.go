@@ -238,7 +238,7 @@ func TestValidation(t *testing.T) {
 			manifest: `{kind: Setting, spec: {forProvider: {object: Http, value: {usePermissiveCors: true, rateLimitAnonymous: {count: 100}}}}}`,
 		},
 		"SettingSecretReference": {
-			manifest: `{kind: Setting, spec: {forProvider: {object: Authentication, value: {secret: {"@type": EnvironmentVariable, variable: KEY}}}}}`,
+			manifest: `{kind: Setting, spec: {forProvider: {object: Authentication, value: {secret: {"@type": EnvironmentVariable, variableName: KEY}}}}}`,
 		},
 		"SettingEmptyValue": {
 			manifest: `{kind: Setting, spec: {forProvider: {object: Http, value: {}}}}`,

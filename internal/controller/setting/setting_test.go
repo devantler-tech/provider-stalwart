@@ -95,11 +95,11 @@ func TestCreateSetsWhatDiffersKeepingUnmanagedKeysAndReloads(t *testing.T) {
 func TestAnotherVariantReplacesTheWholeValue(t *testing.T) {
 	srv, c := controllertest.Client(t)
 	srv.Singletons["Http"]["auth"] = map[string]any{variantKey: "Value", "secret": "kept-out"}
-	cr := setting("Http", `{"auth": {"@type": "EnvironmentVariable", "variable": "HTTP_AUTH"}}`, true)
+	cr := setting("Http", `{"auth": {"@type": "EnvironmentVariable", "variableName": "HTTP_AUTH"}}`, true)
 	if _, err := ext(c).Update(context.Background(), cr); err != nil {
 		t.Fatalf("Update: %v", err)
 	}
-	want := map[string]any{variantKey: "EnvironmentVariable", "variable": "HTTP_AUTH"}
+	want := map[string]any{variantKey: "EnvironmentVariable", "variableName": "HTTP_AUTH"}
 	if got := srv.Singletons["Http"]["auth"]; !reflect.DeepEqual(got, want) {
 		t.Errorf("auth = %v, want %v", got, want)
 	}
@@ -108,7 +108,7 @@ func TestAnotherVariantReplacesTheWholeValue(t *testing.T) {
 func TestObserveNamesDriftWithoutItsValues(t *testing.T) {
 	srv, c := controllertest.Client(t)
 	srv.Singletons["Http"]["password"] = "live-secret"
-	cr := setting("Http", `{"password": {"@type": "EnvironmentVariable", "variable": "P"}, "usePermissiveCors": false}`, true)
+	cr := setting("Http", `{"password": {"@type": "EnvironmentVariable", "variableName": "P"}, "usePermissiveCors": false}`, true)
 	obs, err := ext(c).Observe(context.Background(), cr)
 	if err != nil || !obs.ResourceExists || obs.ResourceUpToDate {
 		t.Fatalf("Observe = %+v, %v; want existing and out of date", obs, err)
@@ -491,7 +491,8 @@ func TestAPendingReloadReportsAFailedReadWhenItCannotWrite(t *testing.T) {
 	}{
 		"observe only":                      {named: true, policies: xpv2.ManagementPolicies{o}, wantErr: true},
 		"existing, create but no update":    {named: true, policies: xpv2.ManagementPolicies{o, cr8}, wantErr: true},
-		"missing, update but no create":     {named: false, policies: xpv2.ManagementPolicies{o, up}, wantErr: true},
+		"missing, observe only":             {named: false, policies: xpv2.ManagementPolicies{o}, wantErr: true},
+		"missing, update but no create":     {named: false, policies: xpv2.ManagementPolicies{o, up}},
 		"existing, update":                  {named: true, policies: xpv2.ManagementPolicies{o, up}},
 		"missing, create":                   {named: false, policies: xpv2.ManagementPolicies{o, cr8}},
 		"existing, all":                     {named: true, policies: xpv2.ManagementPolicies{xpv2.ManagementActionAll}},

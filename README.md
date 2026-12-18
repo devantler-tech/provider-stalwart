@@ -117,12 +117,12 @@ the provider asks the server to reload its settings (`ReloadSettings`), as Stalw
 documentation says an apply should end. Until a reload succeeds,
 `status.atProvider.reloadPending` is `true` and the `Setting` is not up to date, so the provider
 keeps trying to reload, even once the stored values match the spec,
-as long as the management policies let it write (`Update`, or `Create` for a `Setting` without an
-external name). An Observe-only `Setting` never sends a reload. To take write access away, change
-the policies first, wait until the `Synced` condition's `observedGeneration` equals the `Setting`'s
-`metadata.generation`, and only then check `reloadPending`. The provider never reconciles one
-`Setting` twice at once, so by then no reconcile that could still write is running. If it is
-`true`, give write access back until it clears.
+as long as the management policies let it write (`Update`, or for a `Setting` without an external
+name also `Create`). An Observe-only `Setting` never sends a reload. To take write access away,
+change the policies first, wait until the `Synced` condition's `observedGeneration` equals the
+`Setting`'s `metadata.generation`, and only then check `reloadPending`. The provider never
+reconciles one `Setting` twice at once, so by then no reconcile that could still write is running.
+If it is `true`, give write access back until it clears.
 It saves that mark to the status before it writes, so not even a crash loses it. A reload still
 owed is sent after the `Setting`'s next change, so once a revert in Git is written, the `Setting`'s
 reload never serves the change you reverted. When the server refuses the change, or a value cannot
@@ -193,9 +193,12 @@ API key, property value, request URL or body, and puts none in conditions or eve
 change names the error type and the refused properties, never the server's description, which may
 quote a value.
 
-The server URL is a flag of the provider and the API key is in a Secret, so the two change
-separately. While only one of them has changed, the provider sends one server's key to the other,
-even just to observe. To move the provider to another server, stop it while both change:
+The server URL is a flag of the provider, and each API key is in a Secret that a `ProviderConfig`
+or `ClusterProviderConfig` names. Every config sends its key to that one URL, so the URL and the
+keys change separately. While only some of them have changed, the provider sends one server's key
+to the other, even just to observe. A key sent to a server that should not hold it stays sent:
+revoke it on its own server. To move the provider to another server, or back, stop it while they
+all change:
 
 1. Set `replicas: 0` in the `deploymentTemplate` of the provider's `DeploymentRuntimeConfig`.
    Crossplane keeps a replica count the runtime config sets, so no pod starts again, and without a
@@ -214,7 +217,15 @@ even just to observe. To move the provider to another server, stop it while both
    Wait until `WANT` is `0`, `SEEN` equals `GEN`, `PODS` is `<none>`, and the last command
    lists no pod.
 
-2. Change both the URL and the Secret.
+2. Change the URL, and the key in every Secret that a config names. Delete a config that has no
+   key for the new server, together with the `Setting`s that use it. These commands list the
+   configs:
+
+   ```sh
+   kubectl get clusterproviderconfigs.stalwart.m.crossplane.io
+   kubectl get providerconfigs.stalwart.m.crossplane.io -A
+   ```
+
 3. Set the replicas back to `1`.
 
 ## Contribute

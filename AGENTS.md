@@ -76,11 +76,14 @@ defaults to off, so no informer brings other Secrets into its memory.
   reading the Secret or calling Stalwart. `TestNewClient` and `TestConnectRefusesBeforeAnyCall`
   guard it. A `ProviderConfig` is only looked up in the managed resource's own namespace, and its
   Secret in the `ProviderConfig`'s.
-- **The URL and the key change separately.** `--server-url` is a flag and the key is a Secret, so a
-  server move that changes one before the other sends one server's key to the other. The README's
-  Operate section says to stop the provider (`replicas: 0` in its `DeploymentRuntimeConfig`) while
-  both change: Crossplane only defaults the replica count when the runtime config leaves it unset,
-  and with no pod nothing reads the key. It waits until the Deployment, named after the current
+- **The URL and the keys change separately.** `--server-url` is one flag for every config, and each
+  key is in the Secret a `ProviderConfig` or `ClusterProviderConfig` names, so a server move that
+  changes the URL before every key, or a key before the URL, sends one server's key to the other.
+  The README's Operate section says to stop the provider (`replicas: 0` in its
+  `DeploymentRuntimeConfig`) while the URL and every config's key change, to delete a config that
+  has no key for the new server, and to revoke a key that was sent anyway. Crossplane only
+  defaults the replica count when the runtime config leaves it unset, and with no pod nothing reads
+  the key. It waits until the Deployment, named after the current
   revision, shows `spec.replicas` 0 with its generation observed and no pod is left: an empty pod
   list alone can be momentary. Pausing the `Setting`s is no barrier: a fixed wait does not
   bound when the provider sees the annotation, and an old `ReconcilePaused` condition can outlive an
@@ -110,9 +113,10 @@ defaults to off, so no informer brings other Secrets into its memory.
   fails, so the mark survives a crash at any point. Only a successful `ReloadSettings` clears it.
   - While it is set, `Observe` still reads and lists the differing properties, but reports the
     `Setting` out of date (or missing, without an external name). When the management policies allow
-    the method that sends the reload (`Update` for a `Setting` with an external name, `Create` for
-    one without), a value it cannot read or compare does not stop it; otherwise, as for an
-    Observe-only `Setting`, it reports the error.
+    a method that sends the reload, a value it cannot read or compare does not stop it; otherwise,
+    as for an Observe-only `Setting`, it reports the error. For a `Setting` with an external name
+    that method is `Update`: the managed reconciler calls `Create` only for a missing resource. For
+    one without, it calls `Create` when allowed and otherwise goes on to `Update`, so either counts.
   - An Observe-only `Setting` never sends a reload it owes, by design: Observe stays read-only. The
     README says to change the policies first, wait until the `Synced` condition's
     `observedGeneration` equals `metadata.generation` (the managed reconciler stamps it on every

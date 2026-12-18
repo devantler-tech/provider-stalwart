@@ -32,7 +32,7 @@ type SettingParameters struct {
 	// the live one, in which case it replaces it. Never put a secret here:
 	// Stalwart takes every secret property as a reference to an environment
 	// variable or a file of the server, such as
-	// {"@type": "EnvironmentVariable", "variable": "RELAY_PASSWORD"}.
+	// {"@type": "EnvironmentVariable", "variableName": "RELAY_PASSWORD"}.
 	// +kubebuilder:validation:Type=object
 	// +kubebuilder:pruning:PreserveUnknownFields
 	Value apiextensionsv1.JSON `json:"value"`

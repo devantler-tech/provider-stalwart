@@ -10,7 +10,7 @@
 # name to the object type and managementPolicies to ["Observe"].
 #
 # Never put a secret in value: Stalwart takes a secret property as a
-# reference, such as {"@type": "EnvironmentVariable", "variable": "NAME"},
+# reference, such as {"@type": "EnvironmentVariable", "variableName": "NAME"},
 # to an environment variable or file of the server.
 apiVersion: stalwart.m.crossplane.io/v1alpha1
 kind: Setting

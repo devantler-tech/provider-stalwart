@@ -251,16 +251,17 @@ func (e *external) set(ctx context.Context, cr *v1alpha1.Setting) error {
 	return nil
 }
 
-// mayWrite reports whether the managed reconciler will call the method that
-// sends a reload cr owes: Update for a Setting with an external name, Create
-// for one without. No policies is the default: all of them.
+// mayWrite reports whether the managed reconciler will call a method that
+// sends a reload cr owes. For a Setting with an external name that is Update:
+// the reconciler calls Create only for a missing resource. For one without,
+// it calls Create when the policies allow it and otherwise goes on to Update,
+// so either counts. No policies is the default: all of them.
 func mayWrite(cr *v1alpha1.Setting) bool {
-	needs := xpv2.ManagementActionUpdate
-	if meta.GetExternalName(cr) == "" {
-		needs = xpv2.ManagementActionCreate
-	}
 	p := cr.GetManagementPolicies()
-	return len(p) == 0 || slices.Contains(p, xpv2.ManagementActionAll) || slices.Contains(p, needs)
+	if len(p) == 0 || slices.Contains(p, xpv2.ManagementActionAll) || slices.Contains(p, xpv2.ManagementActionUpdate) {
+		return true
+	}
+	return meta.GetExternalName(cr) == "" && slices.Contains(p, xpv2.ManagementActionCreate)
 }
 
 // reload sends the reload the mark says is owed, if any, and clears the mark.
