@@ -110,10 +110,13 @@ A property is compared with its live value at every level of the objects the spe
 in the spec matches when every key it sets matches, and a key the server leaves out matches only
 `null`. A change sends only the properties that differ. An object of the same `@type` as the live
 one is merged onto it, so the keys the spec leaves out keep their live values; an object of another
-`@type`, which picks another variant, replaces the live value. After a change the provider asks the
-server to reload its settings (`ReloadSettings`), as Stalwart's documentation says an apply
-should end. Until a reload succeeds, `status.atProvider.reloadPending` is `true` and the `Setting` is
-not up to date, so the provider keeps trying to reload, even once the stored values match the spec,
+`@type`, which picks another variant, replaces the live value. An array is compared and replaced
+whole: it matches only when each item equals the live item, keys included, and a change sends the
+spec's array as it is, so keys an item leaves out do not keep their live values. After a change
+the provider asks the server to reload its settings (`ReloadSettings`), as Stalwart's
+documentation says an apply should end. Until a reload succeeds,
+`status.atProvider.reloadPending` is `true` and the `Setting` is not up to date, so the provider
+keeps trying to reload, even once the stored values match the spec,
 as long as the management policies let it write (`Update`, or `Create` for a `Setting` without an
 external name). An Observe-only `Setting` never sends a reload. To take write access away, change
 the policies first, wait until the `Synced` condition's `observedGeneration` equals the `Setting`'s
@@ -202,8 +205,9 @@ even just to observe. To move the provider to another server, stop it while both
    ```sh
    rev=$(kubectl get providers.pkg.crossplane.io <the Provider's name> \
      -o jsonpath='{.status.currentRevision}')
-   kubectl -n crossplane-system get deployment "$rev" -o custom-columns=\
-'WANT:.spec.replicas,GEN:.metadata.generation,SEEN:.status.observedGeneration,PODS:.status.replicas'
+   cols=WANT:.spec.replicas,GEN:.metadata.generation
+   cols=$cols,SEEN:.status.observedGeneration,PODS:.status.replicas
+   kubectl -n crossplane-system get deployment "$rev" -o custom-columns="$cols"
    kubectl get pods -A -l pkg.crossplane.io/provider=<the Provider's name>
    ```
 

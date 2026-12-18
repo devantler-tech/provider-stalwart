@@ -576,3 +576,15 @@ func TestSettingsOfDifferentObjectsNeverOverlap(t *testing.T) {
 		}
 	}
 }
+
+func TestAnArrayIsComparedAndReplacedWhole(t *testing.T) {
+	live := map[string]any{"a": []any{map[string]any{"k": "v", "extra": true}}}
+	want := map[string]any{"a": []any{map[string]any{"k": "v"}}}
+	if subset(want, live) {
+		t.Error("an array item that leaves out a live key matched")
+	}
+	got := merge(want["a"], live["a"]).([]any)
+	if len(got) != 1 || len(got[0].(map[string]any)) != 1 {
+		t.Errorf("merge of an array = %v, want the spec's array whole", got)
+	}
+}

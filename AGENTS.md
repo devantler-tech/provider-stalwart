@@ -92,7 +92,9 @@ defaults to off, so no informer brings other Secrets into its memory.
 - **Only spec-set properties are compared and sent.** An object value is compared by the keys it sets,
   recursively; a key the server leaves out matches only `null`. `set` re-reads the singleton right
   before writing and sends only the properties that differ, each merged onto the live value when it
-  is an object of the same `@type`, or whole when the `@type` differs. After an update it sends
+  is an object of the same `@type`, or whole when the `@type` differs. An array is compared and
+  sent whole, so an item's left-out keys are not kept (`TestAnArrayIsComparedAndReplacedWhole`).
+  After an update it sends
   `ReloadSettings`, and not when nothing differs: adopting a singleton that already matches writes
   nothing. `TestCreateAdoptsWithoutWritingWhenNothingDiffers`,
   `TestCreateSetsWhatDiffersKeepingUnmanagedKeysAndReloads`, `TestAnotherVariantReplacesTheWholeValue`
