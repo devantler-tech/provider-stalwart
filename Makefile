@@ -33,6 +33,11 @@ GO111MODULE = on
 GOLANGCILINT_VERSION = 2.12.1
 -include build/makelib/golang.mk
 
+# go.test.unit runs the tests a second time piped into tee, whose exit status
+# would hide a failure of that second run: its shell fails a pipeline when any
+# command in it fails.
+go.test.unit: SHELL := /usr/bin/env bash -o pipefail
+
 # ====================================================================================
 # Setup Kubernetes tools
 

@@ -18,6 +18,7 @@ import (
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/meta"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/reconciler/managed"
+	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 
 	"github.com/devantler-tech/provider-stalwart/apis/v1alpha1"
@@ -475,5 +476,21 @@ func TestAPendingReloadStillShowsDrift(t *testing.T) {
 	obs, err := ext(c).Observe(context.Background(), cr)
 	if err != nil || obs.ResourceUpToDate || !reflect.DeepEqual(cr.Status.AtProvider.Differs, []string{cors}) || !cr.Status.AtProvider.ReloadPending {
 		t.Errorf("Observe = %+v, %v, status %+v; want the differing property and the pending reload", obs, err, cr.Status.AtProvider)
+	}
+}
+
+// TestAPendingReloadReportsAFailedReadWhenItCannotWrite: an Observe-only
+// Setting never sends the reload, so a value it cannot compare is reported
+// rather than passed over.
+func TestAPendingReloadReportsAFailedReadWhenItCannotWrite(t *testing.T) {
+	srv, c := controllertest.Client(t)
+	cr := setting("Http", `{"rateLimitAnonymous/count": 50}`, true)
+	cr.Status.AtProvider.ReloadPending = true
+	cr.SetManagementPolicies(xpv2.ManagementPolicies{xpv2.ManagementActionObserve})
+	if _, err := ext(c).Observe(context.Background(), cr); err == nil {
+		t.Error("an Observe-only Setting passed over a value it cannot compare")
+	}
+	if srv.Reloads != 0 {
+		t.Errorf("reloads %d; Observe never reloads", srv.Reloads)
 	}
 }

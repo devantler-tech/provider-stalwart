@@ -101,11 +101,12 @@ func (e *external) Observe(ctx context.Context, cr *v1alpha1.Setting) (managed.E
 	if err := reconciler.CheckExternalName(cr, p.Object, errExternalName); err != nil {
 		return managed.ExternalObservation{}, err
 	}
-	// While a reload is owed, a value that cannot be read or compared does
-	// not stop the observation: set sends the reload before anything else.
+	// While a reload is owed and the policies let set send it, a value that
+	// cannot be read or compared does not stop the observation: set sends
+	// the reload before anything else. Without them, the error is reported.
 	pending := cr.Status.AtProvider.ReloadPending
 	want, live, err := e.read(ctx, cr)
-	if err != nil && !pending {
+	if err != nil && (!pending || !mayWrite(cr)) {
 		return managed.ExternalObservation{}, err
 	}
 	var differs []string
@@ -239,6 +240,15 @@ func (e *external) set(ctx context.Context, cr *v1alpha1.Setting) error {
 	}
 	cr.Status.AtProvider = v1alpha1.SettingObservation{}
 	return nil
+}
+
+// mayWrite reports whether cr's management policies let the provider write,
+// and so send a reload it owes. No policies is the default: all of them.
+func mayWrite(cr *v1alpha1.Setting) bool {
+	p := cr.GetManagementPolicies()
+	return len(p) == 0 || slices.ContainsFunc(p, func(a xpv2.ManagementAction) bool {
+		return a == xpv2.ManagementActionAll || a == xpv2.ManagementActionCreate || a == xpv2.ManagementActionUpdate
+	})
 }
 
 // reloadOwed sends the reload an earlier write still owes, if any.

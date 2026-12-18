@@ -98,8 +98,9 @@ defaults to off, so no informer brings other Secrets into its memory.
   the mark through the Kubernetes API before it sends an update, and sends nothing when that save
   fails, so the mark survives a crash at any point. Only a successful `ReloadSettings` clears it.
   - While it is set, `Observe` still reads and lists the differing properties, but reports the
-    `Setting` out of date (or missing, without an external name), and a value it cannot read or
-    compare does not stop it. `set` then sends the owed reload before anything else, so neither a
+    `Setting` out of date (or missing, without an external name). When the management policies allow
+    `Create` or `Update`, a value it cannot read or compare does not stop it; for an Observe-only
+    `Setting`, which never sends the reload, it reports the error. `set` then sends the owed reload before anything else, so neither a
     refused value nor a refused update holds it up.
   - A refusal (`SetError` or `MethodError`: the server stored nothing) clears the mark of the new
     update; after any other failed update the server may have stored it, so the mark stays.
@@ -109,7 +110,8 @@ defaults to off, so no informer brings other Secrets into its memory.
   `TestAFailedReloadStaysPendingUntilAReloadSucceeds`, `TestAPendingReloadIsNotUpToDate`,
   `TestAPendingReloadStillShowsDrift`, `TestAnOwedReloadGoesBeforeARefusedUpdate`,
   `TestAnOwedReloadIsNotHeldUpByARefusedValue`, `TestTheMarkIsSavedBeforeTheWrite`,
-  `TestNothingIsWrittenWhenTheMarkCannotBeSaved` and `TestACreateSavesTheMarkItClears` guard it.
+  `TestNothingIsWrittenWhenTheMarkCannotBeSaved`, `TestACreateSavesTheMarkItClears` and
+  `TestAPendingReloadReportsAFailedReadWhenItCannotWrite` guard it.
 - **Settings of one object never undo each other.** `set` holds a per-object mutex from its read to
   the reload, so two `Setting`s that manage different keys of one property cannot write back a stale
   value. It does not cover other writers, such as the web administration.
