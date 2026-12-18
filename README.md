@@ -104,8 +104,9 @@ one is merged onto it, so the keys the spec leaves out keep their live values; a
 server to reload its settings (`ReloadSettings`), as Stalwart's documentation says an apply
 should end. Until a reload succeeds, `status.atProvider.reloadPending` is `true` and the `Setting` is
 not up to date, so the provider keeps trying to reload, even once the stored values match the spec.
-It sends that reload before any new change, so a change the server refuses cannot hold it up; a
-refused change stores nothing, so it does not make the provider reload.
+It saves that mark to the status before it writes, so not even a crash loses it, and it sends the
+reload before any new change, so a change the server refuses cannot hold it up. A refused change
+stores nothing, so it does not make the provider reload.
 `status.atProvider.differs` lists the names of the properties that differ, never their values.
 
 Several `Setting`s may manage different properties of one object, or different keys of one
@@ -141,9 +142,10 @@ delete the resource.
 
 The provider polls each resource every 5 minutes by default (`--poll`). Observing a `Setting` costs
 one request, to read the singleton. A change costs three: it reads the singleton again right before
-writing, updates it, and reloads the settings. The provider logs no API key, property value, request
-URL or body, and puts none in conditions or events; a refused change names the error type and the
-refused properties, never the server's description, which may quote a value.
+writing, updates it, and reloads the settings; before the update it also writes the `Setting`'s
+status to Kubernetes. The provider logs no API key, property value, request URL or body, and puts
+none in conditions or events; a refused change names the error type and the refused properties,
+never the server's description, which may quote a value.
 
 ## Contribute
 

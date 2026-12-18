@@ -38,6 +38,7 @@ const (
 	errUpdate       = "cannot update the %s settings"
 	errReload       = "updated the %s settings, but cannot reload the server's settings"
 	errReloadOwed   = "an earlier update of the %s settings is not reloaded yet, and the reload failed"
+	errSave         = "cannot save the pending reload of the %s settings, so nothing was written"
 	errPath         = "spec.forProvider.value: a property name must not contain /: set a nested key inside its property's object"
 	errValue        = "spec.forProvider.value must be a JSON object of properties, without id"
 )
@@ -59,20 +60,31 @@ func SetupGated(mgr ctrl.Manager, o controller.Options, s stalwart.Settings) err
 				Kube:     mgr.GetClient(),
 				Usage:    reconciler.NewUsageTracker(mgr.GetClient()),
 				Settings: s,
-				External: NewExternal,
+				External: func(c *stalwart.Client) managed.TypedExternalClient[*v1alpha1.Setting] {
+					return NewExternal(c, func(ctx context.Context, cr *v1alpha1.Setting) error {
+						return mgr.GetClient().Status().Update(ctx, cr)
+					})
+				},
 			}),
 		},
 	})
 }
 
-// NewExternal returns the external client of Settings.
-func NewExternal(c *stalwart.Client) managed.TypedExternalClient[*v1alpha1.Setting] {
-	return &external{client: c}
+// SaveStatus writes a Setting's status to the Kubernetes API.
+type SaveStatus func(ctx context.Context, cr *v1alpha1.Setting) error
+
+// NewExternal returns the external client of Settings. It saves the status
+// through save before every write to the server.
+func NewExternal(c *stalwart.Client, save SaveStatus) managed.TypedExternalClient[*v1alpha1.Setting] {
+	return &external{client: c, save: save}
 }
 
 // external is connected once per reconcile.
 type external struct {
 	client *stalwart.Client
+	// save writes the status before a write to the server, so that the
+	// pending reload mark survives a crash during the write.
+	save SaveStatus
 }
 
 // Observe reads the object and compares the properties the spec manages.
@@ -173,9 +185,10 @@ func lock(object string) func() {
 // set sends the properties that differ, then reloads the server's settings,
 // which the server needs before it serves them. It reads the object again
 // first, so that the write keeps what changed on the server since Observe.
-// A write marks a reload pending before it is sent, and only a successful
-// reload clears the mark, which the status keeps across reconciles and
-// restarts: a write the server stored but never reloaded is reloaded later.
+// A write marks a reload pending and saves the mark to the status before it
+// is sent, and only a successful reload clears the mark: a write the server
+// stored but never reloaded, even because the provider crashed, is reloaded
+// later.
 // A reload an earlier write still owes goes first, so that a new write the
 // server refuses cannot hold it up. A refusal stored nothing, so it leaves
 // no reload owed; after any other failed write the server may have stored it.
@@ -198,6 +211,10 @@ func (e *external) set(ctx context.Context, cr *v1alpha1.Setting) error {
 			update[k] = merge(want[k], live[k])
 		}
 		cr.Status.AtProvider.ReloadPending = true
+		if err := e.save(ctx, cr); err != nil {
+			cr.Status.AtProvider.ReloadPending = false
+			return errors.Wrapf(err, errSave, p.Object)
+		}
 		if err := e.client.UpdateSingleton(ctx, p.Object, update); err != nil {
 			cr.Status.AtProvider.ReloadPending = !refused(err)
 			return errors.Wrapf(err, errUpdate, p.Object)
