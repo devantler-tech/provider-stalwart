@@ -1,0 +1,147 @@
+# AGENTS.md — provider-stalwart
+
+Conventions for AI agents working in this repo. This is the **canonical** instructions file (plain
+Markdown, read natively by GitHub Copilot, Cursor, Codex, … and by Claude Code via the `CLAUDE.md` →
+`@AGENTS.md` shim). The monorepo's root [`AGENTS.md`](https://github.com/devantler-tech/monorepo/blob/main/AGENTS.md)
+holds the **shared engineering contract** (PR/commit conventions, trust gate, guardrails, draft-PR
+discipline); the rules below are what's **specific to this repo**.
+
+## What this repo is
+
+A native [Crossplane](https://crossplane.io) provider for the settings of a
+[Stalwart](https://stalw.art) 1.x mail server. It manages one namespaced kind in the API group
+`stalwart.m.crossplane.io`, version `v1alpha1`: `Setting`, the chosen properties of one singleton
+settings object, so a GitOps repository can declare them instead of a script that applies them when
+the server starts. It is hand-written Go on
+[crossplane-runtime](https://github.com/crossplane/crossplane-runtime) v2, adapted from
+`devantler-tech/provider-cloudflare`: no Upjet and no Terraform. It calls Stalwart's JMAP management
+API (`POST /jmap`, capability `urn:stalwart:jmap`, methods `x:<Object>/get|set`) with a small client
+of its own; no Stalwart SDK exists in Go.
+
+## Repository layout
+
+| Path                                     | Contents                                                                     |
+|------------------------------------------|------------------------------------------------------------------------------|
+| `apis/v1alpha1/*_types.go`               | the kind and the provider configs: fields, validation markers, CEL rules     |
+| `apis/v1alpha1/zz_generated.*.go`        | **generated** deepcopy and managed-resource methods                          |
+| `package/crds/**`                        | **generated** CRDs                                                           |
+| `apis/validation_test.go`                | checks `examples/` and the CRD rules against the generated CRDs, offline     |
+| `internal/clients/stalwart`              | the client: one JMAP call, singletons, reload, error sanitizing              |
+| `internal/clients/stalwart/stalwarttest` | an in-memory fake of the management API methods the provider uses, for tests |
+| `internal/controller/reconciler`         | what every controller shares: provider config → client, wiring             |
+| `internal/controller/setting`            | the `Setting` controller                                                     |
+| `internal/controller/controllertest`     | connects controller tests to the fake                                        |
+| `internal/controller/config`             | the `ProviderConfig` and `ClusterProviderConfig` usage controllers           |
+| `cmd/provider`                           | the provider binary                                                          |
+| `examples/**`                            | install, provider configs and a `Setting` (placeholders, no secrets)         |
+| `hack/validate-examples.sh`              | applies `examples/` to a throwaway cluster with `--dry-run=server` (CI)      |
+| `build/`                                 | the `crossplane/build` submodule: make targets for build, lint, test, xpkg   |
+
+## Authentication
+
+A Stalwart API key, the value of one key of a Secret, sent as `Authorization: Bearer`. A namespaced
+`ProviderConfig` reads it from a Secret in its own namespace (its `secretRef` has no namespace
+field). A `ClusterProviderConfig` names the Secret's namespace and lists, in the required
+`spec.allowedNamespaces`, the namespaces whose managed resources may use it. The only credentials
+source is `Secret`.
+
+The server URL is the required `--server-url` flag. It reads no environment variable, and no
+Kubernetes object can set it, so whoever can write a provider config or a managed resource cannot
+send the key to another host. `CheckSettings` refuses a URL that is not absolute `http` or `https`,
+or that has user information, a query or a fragment. The HTTP client refuses redirects and has a
+30-second timeout; the client never retries, because the managed reconciler does.
+
+## Behaviour that must not regress
+
+- **No API key and no property value in status, events, logs or errors.** `status.atProvider.differs`
+  and the `Diff` name properties, never their values. Client errors never repeat the URL, the key or
+  the response body; a method error keeps only its type, and a refused `set` only its type and the
+  refused property names, because the server's description may quote a value.
+  `TestErrorsNeverQuoteTheServer`, `TestObserveNamesDriftWithoutItsValues` and `TestRefusals` guard
+  it.
+- **An object type can only name an object.** `object` matches `^[A-Z][A-Za-z0-9]{0,63}$` in the CRD
+  and again in the client (`CheckObject`) before any request, because it becomes part of the method
+  name `x:<Object>/get`. `TestObjectTypesCannotNameAnotherMethod` guards it.
+- **An answer is only trusted when it answers this call.** The client requires HTTP 200, at most
+  1 MiB, exactly one method response, the call's own tag and method name, the singleton's id and an
+  empty `notFound`, and an update counts only when the server confirms it in `updated`.
+  `TestAnswersToOtherCallsAreRefused` and `TestGetAndUpdateSingleton` guard it.
+- **Namespaces not in `spec.allowedNamespaces` are refused before anything else.** `NewClient`
+  (`internal/controller/reconciler/reconciler.go`) checks the allow-list before tracking usage,
+  reading the Secret or calling Stalwart. `TestNewClient` and `TestConnectRefusesBeforeAnyCall`
+  guard it. A `ProviderConfig` is only looked up in the managed resource's own namespace, and its
+  Secret in the `ProviderConfig`'s.
+- **Delete changes nothing in Stalwart, and deletion never waits on it.** A singleton cannot be
+  deleted. The `Setting` connector leaves `Deletes` false, so a resource being deleted gets a client
+  that reports it gone without calling Stalwart, and the finalizer comes off even when the server or
+  the key is gone. `TestDeleteWithoutCredentials` and `TestDeleteNeverCallsTheServer` guard it.
+- **Only spec-set properties are compared and sent.** An object value is compared by the keys it sets,
+  recursively; a key the server leaves out matches only `null`. `set` re-reads the singleton right
+  before writing and sends only the properties that differ, each merged onto the live value when it
+  is an object of the same `@type`, or whole when the `@type` differs. After an update it sends
+  `ReloadSettings`, and not when nothing differs: adopting a singleton that already matches writes
+  nothing. `TestCreateAdoptsWithoutWritingWhenNothingDiffers`,
+  `TestCreateSetsWhatDiffersKeepingUnmanagedKeysAndReloads`, `TestAnotherVariantReplacesTheWholeValue`
+  and `TestSubsetAndMerge` guard it.
+- **The annotation says a singleton is managed.** A `Setting` is never created, so with `[Observe]`
+  and no external name, `Observe` reads the live values but reports that the object does not exist;
+  an external name other than the object type is an error. `TestObserveBeforeCreateReportsTheObjectMissing`
+  and `TestRefusals` guard it.
+
+## Stalwart API behaviour the code assumes
+
+Read from Stalwart's source at v1.2.4 (`crates/jmap/src/registry`), not from a specification; each
+is mirrored by `stalwarttest`:
+
+- A singleton's id is `singleton`. `x:<Object>/get` with `ids: ["singleton"]` returns it in `list`;
+  `x:<Object>/set` with `update: {singleton: {...}}` sets the properties given and leaves the others,
+  and reports `updated` or `notUpdated` with a `SetError` (`type`, `properties`, `description`).
+- An update is a JMAP patch: each property it names gets the whole value sent, so a nested object
+  sent alone would drop the keys it leaves out. The provider merges onto the live value when the
+  `@type`, which picks a variant, is the same, and the fake replaces each property it is sent whole.
+- `x:Action/set` with `create: {<id>: {"@type": "ReloadSettings"}}` reloads the
+  settings; Stalwart's documentation says a declarative apply ends with it.
+- Secret properties take `{"@type": "Value"|"EnvironmentVariable"|"File", ...}`
+  (`crates/registry/src/utils/secret.rs`), so a manifest never needs to hold a secret.
+
+## Validate before every PR
+
+```sh
+make generate            # go generate ./apis/... + go mod tidy; never hand-edit generated output
+git diff --exit-code     # generated tree must be clean (no codegen drift)
+go build ./...           # compiles
+go vet ./...
+go test ./...            # includes the example and CRD-rule validation
+make lint                # golangci-lint, 0 issues
+```
+
+`make build` additionally assembles the Crossplane package image (xpkg) — it needs Docker and is what CI
+publishes on release. `make local-deploy` installs it into Crossplane on a kind cluster, and
+`hack/validate-examples.sh` dry-runs `examples/` against a disposable cluster; CI runs both. No test
+ever contacts a real Stalwart server.
+
+## Generated artifacts — never hand-edit
+
+`apis/v1alpha1/zz_generated.*.go` and `package/crds/**` are produced by `make generate` (controller-gen
+and angryjet, pinned as `tool` dependencies in `go.mod`). Change the API in `apis/v1alpha1/*_types.go`
+(field markers, `+kubebuilder:validation:XValidation` rules), then **re-run the generator**.
+
+## Maintenance
+
+The **roadmap of record** is this repo's GitHub Issues (native `Epic` issue types, sub-issue links and
+milestones). Triage incoming issues into that structure; use native issue types rather than duplicate
+classification labels. Implementing PRs use `Fixes #N`. Shared cross-repo rules and the draft-PR
+discipline live in the monorepo root `AGENTS.md`.
+
+Repo-specific watch-list for the daily engineer:
+
+- **Track Stalwart.** When Stalwart ships a release, check the management API's singleton and
+  `ReloadSettings` methods and the secret reference shapes; confirm or retire the assumptions above,
+  and update `internal/clients/stalwart` and `stalwarttest` together.
+- **Dependencies.** crossplane-runtime, crossplane/apis and controller-tools move together; regenerate
+  after bumping them and check the CRD diff.
+- **CI/CD health.** CI runs lint, `make generate` drift, unit tests, example validation, a local deploy
+  and the package build; the release workflow publishes and signs the xpkg at
+  `ghcr.io/devantler-tech/provider-stalwart`. Keep both green; root-cause failures.
+- **Agent-file freshness.** Keep this `AGENTS.md` in sync with the layout, the validate commands, the
+  assumptions and the generated-artifact list. Copilot reads `AGENTS.md` directly — don't let it drift.

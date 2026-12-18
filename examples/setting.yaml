@@ -1,0 +1,28 @@
+---
+# Manages two properties of the server's singleton object Http: whether it
+# trusts X-Forwarded-For, and the count of its anonymous rate limit. The
+# other properties of Http, and the limit's period, are not managed.
+#
+# Every server has every singleton, so creating this sets what differs and
+# reloads the server's settings; adopting a singleton that already has these
+# values writes nothing. To observe without ever writing, set the external
+# name to the object type and managementPolicies to ["Observe"].
+#
+# Never put a secret in value: Stalwart takes a secret property as a
+# reference, such as {"@type": "EnvironmentVariable", "variable": "NAME"},
+# to an environment variable or file of the server.
+apiVersion: stalwart.m.crossplane.io/v1alpha1
+kind: Setting
+metadata:
+  name: http
+  namespace: mail
+  annotations:
+    crossplane.io/external-name: Http
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  forProvider:
+    object: Http
+    value:
+      useXForwarded: false
+      rateLimitAnonymous:
+        count: 100

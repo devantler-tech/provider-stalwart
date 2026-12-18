@@ -1,0 +1,35 @@
+---
+name: Release
+# Cuts the immutable tag that publish-provider-package.yml signs against.
+#
+# That workflow triggers on `push: tags: ['v*']` and rejects any non-tag ref, so
+# without a tag it never runs and the published package keeps the weaker
+# `refs/heads/main` signing identity. Nothing in this repository created tags,
+# so the trigger had no producer.
+#
+# semantic-release cuts vX.Y.Z only when the merged commits warrant one
+# (fix: -> patch, feat: -> minor, BREAKING CHANGE/! -> major) and no-ops on
+# chore:/docs:/ci:. It pushes the tag with a GitHub App token rather than
+# GITHUB_TOKEN, which is what allows the tag push to trigger the publish
+# workflow at all.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+concurrency:
+  group: "Release"
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  release:
+    name: 🎉 Create Release
+    uses: devantler-tech/.github/.github/workflows/create-release.yaml@832e6d37bfd0c0b39c855496efc128d2fdc2be2c # v22.9.0
+    with:
+      disable-issue-side-effects: true
+    permissions:
+      contents: write # create releases and tags
+      id-token: write # provenance signing

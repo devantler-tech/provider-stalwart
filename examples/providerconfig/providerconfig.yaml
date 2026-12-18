@@ -1,0 +1,26 @@
+---
+# A namespaced alternative to the ClusterProviderConfig: managed resources of
+# its own namespace that set
+#   providerConfigRef: {kind: ProviderConfig, name: stalwart}
+# use the API key in the Secret of that namespace. It is never visible to
+# other namespaces. Replace the placeholder.
+apiVersion: stalwart.m.crossplane.io/v1alpha1
+kind: ProviderConfig
+metadata:
+  name: stalwart
+  namespace: mail
+spec:
+  credentials:
+    source: Secret
+    secretRef:
+      name: stalwart-api-key
+      key: api-key
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: stalwart-api-key
+  namespace: mail
+type: Opaque
+stringData:
+  api-key: REPLACE_WITH_STALWART_API_KEY

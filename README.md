@@ -1,2 +1,146 @@
 # provider-stalwart
-Crossplane provider for the Stalwart mail server, written in Go. Manage Stalwart settings and objects as Kubernetes resources.
+
+`provider-stalwart` lets you manage the settings of a [Stalwart](https://stalw.art) mail server as
+Kubernetes resources. It is for people who already run [Crossplane](https://crossplane.io/), a
+Kubernetes add-on that keeps external systems in line with resources you declare, and who want the
+server's configuration in Git instead of set by hand in its web administration or by a script that
+runs when the server starts.
+
+It is a native Crossplane *provider*, the plug-in that teaches Crossplane one external system. It
+talks to Stalwart's JMAP management API (`POST /jmap` with the `urn:stalwart:jmap` capability),
+which Stalwart 1.x uses for all of its configuration, with an API key from a Secret.
+
+| Kind      | Manages                                                                         |
+|-----------|---------------------------------------------------------------------------------|
+| `Setting` | the properties you choose of one singleton settings object, such as `Http`      |
+
+It is namespaced, in the API group `stalwart.m.crossplane.io/v1alpha1`. Keyed objects, such as
+domains and accounts, are not managed yet.
+
+## Install
+
+You need a Kubernetes cluster with Crossplane v2 installed and a Stalwart 1.x server the provider
+can reach. Apply [`examples/install.yaml`](examples/install.yaml), with the tag changed to a
+[released version](https://github.com/devantler-tech/provider-stalwart/releases) and the server URL
+changed to yours:
+
+```sh
+kubectl apply -f examples/install.yaml
+kubectl get providers.pkg.crossplane.io provider-stalwart
+```
+
+The provider is ready when the second command shows `INSTALLED` and `HEALTHY` as `True`.
+
+The provider sends its API keys to one server only: the one its required `--server-url` argument
+names, such as `http://stalwart.mail.svc:8080`, which the example sets through a
+`DeploymentRuntimeConfig`. No `ProviderConfig`, managed resource or environment variable can change
+it, so whoever can write those cannot send a key elsewhere. The provider follows no redirects.
+
+Crossplane turns on a provider's resource types only when a `ManagedResourceActivationPolicy`
+activates them. The default policy that Crossplane installs activates every type. If your Crossplane
+installation disables or replaces that default, apply a policy that activates them:
+
+```yaml
+apiVersion: apiextensions.crossplane.io/v1alpha1
+kind: ManagedResourceActivationPolicy
+metadata:
+  name: provider-stalwart
+spec:
+  activate:
+    - "*.stalwart.m.crossplane.io"
+```
+
+## Configure
+
+### 1. An API key
+
+Create an API key in Stalwart for an account whose role may read and change the settings objects
+you manage and reload the settings. Resources that only observe
+(`spec.managementPolicies: [Observe]`) need only read access.
+
+The provider reads the key from a Secret; the value of the key is the API key itself. Keep the real
+key out of Git, for example with SOPS or an external secret store. It never appears in the
+provider's logs, conditions or events.
+
+### 2. A ClusterProviderConfig or a ProviderConfig
+
+Managed resources use the `ClusterProviderConfig` named `default` unless they set
+`spec.providerConfigRef`. Whoever can create a managed resource of this provider can change every
+setting the API key may change, so a `ClusterProviderConfig` lists the namespaces whose resources
+may use it in `spec.allowedNamespaces`, and the provider refuses every other namespace before it
+reads the key. List only namespaces that platform admins alone can write to. See
+[`examples/providerconfig/clusterproviderconfig.yaml`](examples/providerconfig/clusterproviderconfig.yaml)
+and [`secret.yaml`](examples/providerconfig/secret.yaml).
+
+A namespaced `ProviderConfig` instead serves only the resources of its own namespace, from a Secret
+in that namespace; resources choose it with `providerConfigRef: {kind: ProviderConfig, name: …}`. See
+[`examples/providerconfig/providerconfig.yaml`](examples/providerconfig/providerconfig.yaml).
+
+## Use
+
+The examples live in the namespace `mail`, the one the example `ClusterProviderConfig` allows. Start
+from [`setting.yaml`](examples/setting.yaml), which manages two properties of `Http`.
+
+### Setting
+
+`object` is the type of a singleton settings object in Stalwart's management API, such as `Http` or
+`Authentication`, and cannot change. `value` is an object of the properties to manage, each exactly
+as the management API takes it. Properties it leaves out are not managed and keep their live values.
+
+A property is compared with its live value at every level of the objects the spec sets: an object
+in the spec matches when every key it sets matches, and a key the server leaves out matches only
+`null`. A change sends only the properties that differ. An object of the same `@type` as the live
+one is merged onto it, so the keys the spec leaves out keep their live values; an object of another
+`@type`, which picks another variant, replaces the live value. After a change the provider asks the
+server to reload its settings (`ReloadSettings`), as Stalwart's documentation says an apply
+should end.
+`status.atProvider.differs` lists the names of the properties that differ, never their values.
+
+**Never put a secret in `value`.** It is stored in plain text in the resource. Stalwart takes a
+secret property as a reference instead, such as
+`{"@type": "EnvironmentVariable", "variable": "NAME"}` or a `File` reference, which the server
+resolves itself.
+
+Every server has every singleton, so nothing is created: `Create` sets the properties that differ
+and records the external name; adopting a singleton that already has the spec's values writes
+nothing. To only observe one, with `spec.managementPolicies: [Observe]`, set its
+`crossplane.io/external-name` annotation yourself, to the object type. Without it, the provider
+reads the live values but reports that the object does not exist.
+
+### External names
+
+A `Setting`'s external name (`crossplane.io/external-name`) is its object type. `Create` records it;
+an annotation with any other value is an error. The provider finds the object by the spec, never by
+the annotation.
+
+## Deleting
+
+Deleting a `Setting` changes nothing in Stalwart: the singleton keeps its last values, because a
+singleton cannot be deleted. Its deletion never waits on the server, so it finishes even when the
+server, the provider config or the key is gone. To restore a default, set it explicitly before you
+delete the resource.
+
+## Operate
+
+The provider polls each resource every 5 minutes by default (`--poll`). Observing a `Setting` costs
+one request, to read the singleton. A change costs three: it reads the singleton again right before
+writing, updates it, and reloads the settings. The provider logs no API key, property value, request
+URL or body, and puts none in conditions or events; a refused change names the error type and the
+refused properties, never the server's description, which may quote a value.
+
+## Contribute
+
+Build and test with `make` (see [`AGENTS.md`](AGENTS.md) for the layout and the checks a change must
+pass). The generated files under `apis/v1alpha1/zz_generated.*` and `package/crds/` come from
+`make generate`; never edit them by hand.
+
+## Report a bug
+
+Open an [issue](https://github.com/devantler-tech/provider-stalwart/issues). Report a security
+vulnerability privately through
+[Report a vulnerability](https://github.com/devantler-tech/provider-stalwart/security/advisories/new)
+instead.
+
+## License
+
+Apache-2.0, see [`LICENSE`](LICENSE).

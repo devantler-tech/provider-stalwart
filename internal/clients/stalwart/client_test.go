@@ -1,0 +1,144 @@
+// SPDX-FileCopyrightText: 2026 The devantler-tech Authors and The Crossplane Authors
+//
+// SPDX-License-Identifier: Apache-2.0
+
+package stalwart_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/devantler-tech/provider-stalwart/internal/clients/stalwart"
+	"github.com/devantler-tech/provider-stalwart/internal/clients/stalwart/stalwarttest"
+)
+
+func client(t *testing.T, url, key string) *stalwart.Client {
+	t.Helper()
+	c, err := stalwart.New(stalwart.Settings{ServerURL: url}, key)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return c
+}
+
+func TestCheckSettings(t *testing.T) {
+	for url, ok := range map[string]bool{
+		"http://stalwart.mail.svc:8080":   true,
+		"https://mail.example.com/":       true,
+		"":                                false,
+		"stalwart:8080":                   false,
+		"ftp://stalwart":                  false,
+		"http://user:pass@stalwart:8080":  false,
+		"http://stalwart:8080?next=other": false,
+		"http://stalwart:8080#fragment":   false,
+	} {
+		if err := stalwart.CheckSettings(stalwart.Settings{ServerURL: url}); (err == nil) != ok {
+			t.Errorf("CheckSettings(%q) = %v, want ok %v", url, err, ok)
+		}
+	}
+}
+
+func TestNewRefusesAnEmptyKey(t *testing.T) {
+	if _, err := stalwart.New(stalwart.Settings{ServerURL: "http://stalwart:8080"}, " \n"); err == nil {
+		t.Fatal("New accepted an empty API key")
+	}
+}
+
+func TestGetAndUpdateSingleton(t *testing.T) {
+	s := stalwarttest.New()
+	defer s.Close()
+	c := client(t, s.URL, stalwarttest.Key)
+	ctx := context.Background()
+
+	got, err := c.GetSingleton(ctx, "Http")
+	if err != nil {
+		t.Fatalf("GetSingleton: %v", err)
+	}
+	if _, ok := got["id"]; ok {
+		t.Error("GetSingleton kept the id")
+	}
+	if string(got["useXForwarded"]) != "false" {
+		t.Errorf("useXForwarded = %s, want false", got["useXForwarded"])
+	}
+
+	if err := c.UpdateSingleton(ctx, "Http", map[string]any{"useXForwarded": true}); err != nil {
+		t.Fatalf("UpdateSingleton: %v", err)
+	}
+	if s.Singletons["Http"]["useXForwarded"] != true {
+		t.Error("UpdateSingleton did not change the property")
+	}
+	if err := c.ReloadSettings(ctx); err != nil || s.Reloads != 1 {
+		t.Fatalf("ReloadSettings: %v, reloads %d", err, s.Reloads)
+	}
+}
+
+func TestErrorsNeverQuoteTheServer(t *testing.T) {
+	s := stalwarttest.New()
+	defer s.Close()
+	s.Refuse = []string{"useXForwarded"}
+	ctx := context.Background()
+
+	err := client(t, s.URL, stalwarttest.Key).UpdateSingleton(ctx, "Http", map[string]any{"useXForwarded": true})
+	var se *stalwart.SetError
+	if !errors.As(err, &se) || se.Type != "validationFailed" || len(se.Properties) != 1 {
+		t.Fatalf("UpdateSingleton error = %v, want a validationFailed SetError", err)
+	}
+	if strings.Contains(err.Error(), "secret") {
+		t.Errorf("the error quotes the server's description: %v", err)
+	}
+
+	_, err = client(t, s.URL, stalwarttest.Key).GetSingleton(ctx, "Missing")
+	var me *stalwart.MethodError
+	if !errors.As(err, &me) || me.Type != "unknownMethod" || strings.Contains(err.Error(), "Missing") {
+		t.Fatalf("GetSingleton error = %v, want an unknownMethod MethodError without the description", err)
+	}
+
+	_, err = client(t, s.URL, "wrong-key").GetSingleton(ctx, "Http")
+	if err == nil || !strings.Contains(err.Error(), "401") || strings.Contains(err.Error(), "wrong-key") || strings.Contains(err.Error(), s.URL) {
+		t.Fatalf("GetSingleton with a wrong key = %v, want HTTP 401 without the key or URL", err)
+	}
+}
+
+func TestObjectTypesCannotNameAnotherMethod(t *testing.T) {
+	s := stalwarttest.New()
+	defer s.Close()
+	c := client(t, s.URL, stalwarttest.Key)
+	for _, object := range []string{"", "Http/set", "http", "Action/set\"", strings.Repeat("A", 65)} {
+		if _, err := c.GetSingleton(context.Background(), object); err == nil {
+			t.Errorf("GetSingleton(%q) succeeded", object)
+		}
+	}
+	if len(s.Calls) != 0 {
+		t.Errorf("refused object types still reached the server: %v", s.Calls)
+	}
+}
+
+func TestRedirectsAreRefused(t *testing.T) {
+	var hit bool
+	target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hit = true }))
+	defer target.Close()
+	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+"/jmap", http.StatusTemporaryRedirect)
+	}))
+	defer redirect.Close()
+	if _, err := client(t, redirect.URL, stalwarttest.Key).GetSingleton(context.Background(), "Http"); err == nil || hit {
+		t.Fatalf("followed a redirect: err %v, hit %v", err, hit)
+	}
+}
+
+func TestAnswersToOtherCallsAreRefused(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"methodResponses": []any{
+			[]any{"x:Other/get", map[string]any{"list": []any{}}, "c"},
+		}})
+	}))
+	defer srv.Close()
+	if _, err := client(t, srv.URL, stalwarttest.Key).GetSingleton(context.Background(), "Http"); err == nil {
+		t.Fatal("accepted an answer to another method")
+	}
+}

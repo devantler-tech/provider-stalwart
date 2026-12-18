@@ -1,0 +1,180 @@
+// SPDX-FileCopyrightText: 2026 The devantler-tech Authors and The Crossplane Authors
+//
+// SPDX-License-Identifier: Apache-2.0
+
+package setting
+
+import (
+	"context"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/crossplane/crossplane-runtime/v2/pkg/meta"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+
+	"github.com/devantler-tech/provider-stalwart/apis/v1alpha1"
+	"github.com/devantler-tech/provider-stalwart/internal/controller/controllertest"
+)
+
+func setting(object, value string, externalName bool) *v1alpha1.Setting {
+	cr := &v1alpha1.Setting{}
+	cr.SetName("http")
+	cr.SetNamespace("mail")
+	cr.Spec.ForProvider = v1alpha1.SettingParameters{Object: object, Value: apiextensionsv1.JSON{Raw: []byte(value)}}
+	if externalName {
+		meta.SetExternalName(cr, object)
+	}
+	return cr
+}
+
+func sets(calls []string) int {
+	n := 0
+	for _, c := range calls {
+		if strings.HasSuffix(c, "/set") {
+			n++
+		}
+	}
+	return n
+}
+
+func TestObserveBeforeCreateReportsTheObjectMissing(t *testing.T) {
+	_, c := controllertest.Client(t)
+	cr := setting("Http", `{"useXForwarded": true}`, false)
+	obs, err := NewExternal(c).Observe(context.Background(), cr)
+	if err != nil || obs.ResourceExists {
+		t.Fatalf("Observe = %+v, %v; want missing", obs, err)
+	}
+	if !reflect.DeepEqual(cr.Status.AtProvider.Differs, []string{"useXForwarded"}) {
+		t.Errorf("differs = %v", cr.Status.AtProvider.Differs)
+	}
+}
+
+func TestCreateAdoptsWithoutWritingWhenNothingDiffers(t *testing.T) {
+	srv, c := controllertest.Client(t)
+	cr := setting("Http", `{"useXForwarded": false, "rateLimitAnonymous": {"count": 100}}`, false)
+	if _, err := NewExternal(c).Create(context.Background(), cr); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if meta.GetExternalName(cr) != "Http" {
+		t.Errorf("external name = %q, want Http", meta.GetExternalName(cr))
+	}
+	if sets(srv.Calls) != 0 || srv.Reloads != 0 {
+		t.Errorf("adopting wrote to the server: calls %v, reloads %d", srv.Calls, srv.Reloads)
+	}
+}
+
+func TestCreateSetsWhatDiffersKeepingUnmanagedKeysAndReloads(t *testing.T) {
+	srv, c := controllertest.Client(t)
+	cr := setting("Http", `{"rateLimitAnonymous": {"count": 50}}`, false)
+	if _, err := NewExternal(c).Create(context.Background(), cr); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	want := map[string]any{"count": float64(50), "period": "1m"}
+	if got := srv.Singletons["Http"]["rateLimitAnonymous"]; !reflect.DeepEqual(got, want) {
+		t.Errorf("rateLimitAnonymous = %v, want %v", got, want)
+	}
+	if srv.Reloads != 1 {
+		t.Errorf("reloads = %d, want 1", srv.Reloads)
+	}
+	if cr.Status.AtProvider.Differs != nil {
+		t.Errorf("differs after create = %v", cr.Status.AtProvider.Differs)
+	}
+}
+
+func TestAnotherVariantReplacesTheWholeValue(t *testing.T) {
+	srv, c := controllertest.Client(t)
+	srv.Singletons["Http"]["auth"] = map[string]any{variantKey: "Value", "secret": "kept-out"}
+	cr := setting("Http", `{"auth": {"@type": "EnvironmentVariable", "variable": "HTTP_AUTH"}}`, true)
+	if _, err := NewExternal(c).Update(context.Background(), cr); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	want := map[string]any{variantKey: "EnvironmentVariable", "variable": "HTTP_AUTH"}
+	if got := srv.Singletons["Http"]["auth"]; !reflect.DeepEqual(got, want) {
+		t.Errorf("auth = %v, want %v", got, want)
+	}
+}
+
+func TestObserveNamesDriftWithoutItsValues(t *testing.T) {
+	srv, c := controllertest.Client(t)
+	srv.Singletons["Http"]["password"] = "live-secret"
+	cr := setting("Http", `{"password": {"@type": "EnvironmentVariable", "variable": "P"}, "useXForwarded": false}`, true)
+	obs, err := NewExternal(c).Observe(context.Background(), cr)
+	if err != nil || !obs.ResourceExists || obs.ResourceUpToDate {
+		t.Fatalf("Observe = %+v, %v; want existing and out of date", obs, err)
+	}
+	if obs.Diff != "properties password" || strings.Contains(obs.Diff, "live-secret") {
+		t.Errorf("diff = %q", obs.Diff)
+	}
+	if sets(srv.Calls) != 0 {
+		t.Errorf("Observe wrote: %v", srv.Calls)
+	}
+}
+
+func TestObserveIsUpToDateWhenTheManagedPropertiesMatch(t *testing.T) {
+	_, c := controllertest.Client(t)
+	cr := setting("Http", `{"rateLimitAnonymous": {"period": "1m"}}`, true)
+	obs, err := NewExternal(c).Observe(context.Background(), cr)
+	if err != nil || !obs.ResourceExists || !obs.ResourceUpToDate {
+		t.Fatalf("Observe = %+v, %v; want up to date", obs, err)
+	}
+}
+
+func TestRefusals(t *testing.T) {
+	srv, c := controllertest.Client(t)
+	ctx := context.Background()
+	for _, value := range []string{`"off"`, `[]`, `null`, `{"id": "singleton"}`} {
+		if _, err := NewExternal(c).Observe(ctx, setting("Http", value, true)); err == nil {
+			t.Errorf("Observe accepted value %s", value)
+		}
+	}
+	cr := setting("Http", `{}`, false)
+	meta.SetExternalName(cr, "Authentication")
+	if _, err := NewExternal(c).Observe(ctx, cr); err == nil {
+		t.Error("Observe accepted an external name for another object")
+	}
+	if len(srv.Calls) != 0 {
+		t.Errorf("refused resources reached the server: %v", srv.Calls)
+	}
+
+	srv.Refuse = []string{"useXForwarded"}
+	_, err := NewExternal(c).Update(ctx, setting("Http", `{"useXForwarded": true}`, true))
+	if err == nil || !strings.Contains(err.Error(), "validationFailed") || strings.Contains(err.Error(), "secret value") {
+		t.Errorf("Update error = %v, want validationFailed without the server's description", err)
+	}
+	if srv.Reloads != 0 {
+		t.Error("reloaded after a refused update")
+	}
+}
+
+func TestDeleteNeverCallsTheServer(t *testing.T) {
+	srv, c := controllertest.Client(t)
+	cr := setting("Http", `{"useXForwarded": true}`, true)
+	if _, err := NewExternal(c).Delete(context.Background(), cr); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	if len(srv.Calls) != 0 {
+		t.Errorf("Delete called %v", srv.Calls)
+	}
+}
+
+func TestSubsetAndMerge(t *testing.T) {
+	live := map[string]any{variantKey: "A", "x": float64(1), "y": map[string]any{"z": true}}
+	if !subset(map[string]any{"y": map[string]any{}}, live) || subset(map[string]any{variantKey: "B"}, live) {
+		t.Error("subset")
+	}
+	if !subset(nil, nil) || subset("a", nil) {
+		t.Error("subset treats a missing property as null")
+	}
+	got := merge(map[string]any{"x": float64(2)}, live).(map[string]any)
+	if got["x"] != float64(2) || got[variantKey] != "A" || got["y"] == nil {
+		t.Errorf("merge kept = %v", got)
+	}
+	if got := merge(map[string]any{variantKey: "B"}, live).(map[string]any); len(got) != 1 {
+		t.Errorf("merge of another variant = %v", got)
+	}
+	if d := differing(map[string]any{"b": 1.0, "a": 1.0}, map[string]any{}); !slices.Equal(d, []string{"a", "b"}) {
+		t.Errorf("differing = %v", d)
+	}
+}
