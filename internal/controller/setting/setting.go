@@ -118,17 +118,25 @@ func (e *external) Observe(ctx context.Context, cr *v1alpha1.Setting) (managed.E
 		return managed.ExternalObservation{}, nil
 	}
 	cr.SetConditions(xpv2.Available())
-	obs := managed.ExternalObservation{ResourceExists: true, ResourceUpToDate: len(differs) == 0 && !pending}
-	var diff []string
+	return managed.ExternalObservation{
+		ResourceExists:   true,
+		ResourceUpToDate: len(differs) == 0 && !pending,
+		Diff:             diff(differs, pending),
+	}, nil
+}
+
+// diff describes what keeps a Setting from being up to date: the names of the
+// properties that differ, never their values, which can be private, and a
+// pending reload.
+func diff(differs []string, pending bool) string {
+	var out []string
 	if len(differs) > 0 {
-		// Property names only: their values can be private.
-		diff = append(diff, "properties "+strings.Join(differs, ", "))
+		out = append(out, "properties "+strings.Join(differs, ", "))
 	}
 	if pending {
-		diff = append(diff, diffPending)
+		out = append(out, diffPending)
 	}
-	obs.Diff = strings.Join(diff, "; ")
-	return obs, nil
+	return strings.Join(out, "; ")
 }
 
 // read returns the desired and the live properties.
