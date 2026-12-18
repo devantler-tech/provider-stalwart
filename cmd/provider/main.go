@@ -64,7 +64,8 @@ func main() {
 
 		// Where the provider sends the API keys. It cannot come from an
 		// environment variable or a Kubernetes object a user can write.
-		serverURL = app.Flag("server-url", "The base URL of the Stalwart management API, such as http://stalwart.mail.svc:8080. The provider sends its API keys there.").Required().NoEnvar().String()
+		serverURL = app.Flag("server-url", "The base URL of the Stalwart management API, such as https://mail.example.com. The provider sends its API keys there.").Required().NoEnvar().String()
+		allowHTTP = app.Flag("allow-http", "Accept an http --server-url, which sends the API keys unencrypted. Only where the network path is encrypted, such as a cluster network that encrypts the traffic between pods.").NoEnvar().Bool()
 	)
 	kingpin.MustParse(app.Parse(os.Args[1:]))
 
@@ -173,7 +174,7 @@ func main() {
 	}
 
 	kingpin.FatalIfError(customresourcesgate.Setup(mgr, o), "Cannot setup CRD gate controller")
-	settings := stalwart.Settings{ServerURL: *serverURL, HTTPClient: stalwart.NewHTTPClient()}
+	settings := stalwart.Settings{ServerURL: *serverURL, AllowHTTP: *allowHTTP, HTTPClient: stalwart.NewHTTPClient()}
 	kingpin.FatalIfError(stalwart.CheckSettings(settings), "Cannot set up the Stalwart client")
 	kingpin.FatalIfError(stalwartcontroller.SetupGated(mgr, o, settings), "Cannot setup Stalwart controllers")
 	kingpin.FatalIfError(mgr.Start(ctrl.SetupSignalHandler()), "Cannot start controller manager")

@@ -32,9 +32,15 @@ kubectl get providers.pkg.crossplane.io provider-stalwart
 The provider is ready when the second command shows `INSTALLED` and `HEALTHY` as `True`.
 
 The provider sends its API keys to one server only: the one its required `--server-url` argument
-names, such as `http://stalwart.mail.svc:8080`, which the example sets through a
+names, such as `https://mail.example.com`, which the example sets through a
 `DeploymentRuntimeConfig`. No `ProviderConfig`, managed resource or environment variable can change
 it, so whoever can write those cannot send a key elsewhere. The provider follows no redirects.
+
+The URL must use `https`, because the API key travels in every request. To reach the server inside
+the cluster over plain `http` instead, such as `http://stalwart.mail.svc:8080`, also pass
+`--allow-http`, but only where the network path is encrypted below HTTP, for example by a cluster
+network that encrypts the traffic between pods. Without that, anyone who can see the traffic can
+take the key.
 
 Crossplane turns on a provider's resource types only when a `ManagedResourceActivationPolicy`
 activates them. The default policy that Crossplane installs activates every type. If your Crossplane
@@ -93,8 +99,14 @@ in the spec matches when every key it sets matches, and a key the server leaves 
 one is merged onto it, so the keys the spec leaves out keep their live values; an object of another
 `@type`, which picks another variant, replaces the live value. After a change the provider asks the
 server to reload its settings (`ReloadSettings`), as Stalwart's documentation says an apply
-should end.
+should end. Until a reload succeeds, `status.atProvider.reloadPending` is `true` and the `Setting` is
+not up to date, so the provider keeps trying to reload, even once the stored values match the spec.
 `status.atProvider.differs` lists the names of the properties that differ, never their values.
+
+Several `Setting`s may manage different properties of one object, or different keys of one
+property. The provider writes one object at a time, so they never undo each other's change. It
+cannot hold off other writers, such as the web administration: a change another writer makes to an
+unmanaged key of a managed property, between the provider's read and its write, can be lost.
 
 **Never put a secret in `value`.** It is stored in plain text in the resource. Stalwart takes a
 secret property as a reference instead, such as

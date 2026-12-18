@@ -180,7 +180,7 @@ func TestNewClient(t *testing.T) {
 			defer srv.Close()
 			kube := fake.NewClientBuilder().WithScheme(newScheme(t)).WithObjects(tc.objs...).Build()
 			usage := &tracker{}
-			c, err := NewClient(context.Background(), kube, usage, stalwart.Settings{ServerURL: srv.URL}, tc.mg)
+			c, err := NewClient(context.Background(), kube, usage, stalwart.Settings{ServerURL: srv.URL, AllowHTTP: true}, tc.mg)
 			if usage.tracked != tc.wantTrack {
 				t.Errorf("usage tracked %d times, want %d", usage.tracked, tc.wantTrack)
 			}
@@ -215,7 +215,7 @@ func TestConnectRefusesBeforeAnyCall(t *testing.T) {
 	kube := fake.NewClientBuilder().WithScheme(newScheme(t)).WithObjects(keySecret("crossplane-system", "api-key", stalwarttest.Key), cpc("trusted")).Build()
 	usage := &tracker{}
 	called := false
-	conn := &Connector[*v1alpha1.Setting]{Kube: kube, Usage: usage, Settings: stalwart.Settings{ServerURL: srv.URL}, External: func(*stalwart.Client) managedExternal {
+	conn := &Connector[*v1alpha1.Setting]{Kube: kube, Usage: usage, Settings: stalwart.Settings{ServerURL: srv.URL, AllowHTTP: true}, External: func(*stalwart.Client) managedExternal {
 		called = true
 		return nil
 	}}
@@ -264,7 +264,7 @@ func TestDeleteWithoutCredentials(t *testing.T) {
 	r := managed.NewReconciler(&xpfake.Manager{Client: kube, Scheme: scheme, Logger: logr.Discard()},
 		resource.ManagedKind(v1alpha1.SettingGroupVersionKind),
 		managed.WithTypedExternalConnector[*v1alpha1.Setting](&Connector[*v1alpha1.Setting]{
-			Kube: kube, Usage: usage, Settings: stalwart.Settings{ServerURL: srv.URL},
+			Kube: kube, Usage: usage, Settings: stalwart.Settings{ServerURL: srv.URL, AllowHTTP: true},
 			External: func(*stalwart.Client) managedExternal {
 				t.Fatal("Connect built a Stalwart client for a Setting that is being deleted")
 				return nil
@@ -304,7 +304,7 @@ func TestConnectWhileDeletingWhenTheKindDeletes(t *testing.T) {
 			cr.SetDeletionTimestamp(ptr.To(metav1.Now()))
 			called := false
 			conn := &Connector[*v1alpha1.Setting]{
-				Kube: kube, Usage: &tracker{}, Settings: stalwart.Settings{ServerURL: srv.URL}, Deletes: true,
+				Kube: kube, Usage: &tracker{}, Settings: stalwart.Settings{ServerURL: srv.URL, AllowHTTP: true}, Deletes: true,
 				External: func(*stalwart.Client) managedExternal {
 					called = true
 					return nil

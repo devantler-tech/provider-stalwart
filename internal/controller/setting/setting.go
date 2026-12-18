@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/controller"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
@@ -87,16 +88,22 @@ func (e *external) Observe(ctx context.Context, cr *v1alpha1.Setting) (managed.E
 		return managed.ExternalObservation{}, err
 	}
 	differs := differing(want, live)
-	cr.Status.AtProvider = v1alpha1.SettingObservation{Differs: differs}
+	pending := cr.Status.AtProvider.ReloadPending
+	cr.Status.AtProvider = v1alpha1.SettingObservation{Differs: differs, ReloadPending: pending}
 	if meta.GetExternalName(cr) == "" {
 		return managed.ExternalObservation{}, nil
 	}
 	cr.SetConditions(xpv2.Available())
-	obs := managed.ExternalObservation{ResourceExists: true, ResourceUpToDate: len(differs) == 0}
+	obs := managed.ExternalObservation{ResourceExists: true, ResourceUpToDate: len(differs) == 0 && !pending}
+	var diff []string
 	if len(differs) > 0 {
 		// Property names only: their values can be private.
-		obs.Diff = "properties " + strings.Join(differs, ", ")
+		diff = append(diff, "properties "+strings.Join(differs, ", "))
 	}
+	if pending {
+		diff = append(diff, "a reload of the server's settings is pending")
+	}
+	obs.Diff = strings.Join(diff, "; ")
 	return obs, nil
 }
 
@@ -146,29 +153,45 @@ func (e *external) Delete(context.Context, *v1alpha1.Setting) (managed.ExternalD
 
 func (e *external) Disconnect(context.Context) error { return nil }
 
+// locks holds one mutex per object type. set holds its object's from the
+// read to the reload, so that two Settings that manage different keys of one
+// property cannot write back a value the other has just changed.
+var locks sync.Map
+
+func lock(object string) func() {
+	m, _ := locks.LoadOrStore(object, &sync.Mutex{})
+	mu, _ := m.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
+}
+
 // set sends the properties that differ, then reloads the server's settings,
 // which the server needs before it serves them. It reads the object again
 // first, so that the write keeps what changed on the server since Observe.
+// A write marks a reload pending before it is sent, and only a successful
+// reload clears the mark, which the status keeps across reconciles and
+// restarts: a write the server stored but never reloaded is reloaded later.
 func (e *external) set(ctx context.Context, cr *v1alpha1.Setting) error {
 	p := cr.Spec.ForProvider
+	defer lock(p.Object)()
 	want, live, err := e.read(ctx, cr)
 	if err != nil {
 		return err
 	}
-	differs := differing(want, live)
-	if len(differs) == 0 {
-		cr.Status.AtProvider = v1alpha1.SettingObservation{}
-		return nil
+	if differs := differing(want, live); len(differs) > 0 {
+		update := make(map[string]any, len(differs))
+		for _, k := range differs {
+			update[k] = merge(want[k], live[k])
+		}
+		cr.Status.AtProvider.ReloadPending = true
+		if err := e.client.UpdateSingleton(ctx, p.Object, update); err != nil {
+			return errors.Wrapf(err, errUpdate, p.Object)
+		}
 	}
-	update := make(map[string]any, len(differs))
-	for _, k := range differs {
-		update[k] = merge(want[k], live[k])
-	}
-	if err := e.client.UpdateSingleton(ctx, p.Object, update); err != nil {
-		return errors.Wrapf(err, errUpdate, p.Object)
-	}
-	if err := e.client.ReloadSettings(ctx); err != nil {
-		return errors.Wrapf(err, errReload, p.Object)
+	if cr.Status.AtProvider.ReloadPending {
+		if err := e.client.ReloadSettings(ctx); err != nil {
+			return errors.Wrapf(err, errReload, p.Object)
+		}
 	}
 	cr.Status.AtProvider = v1alpha1.SettingObservation{}
 	return nil

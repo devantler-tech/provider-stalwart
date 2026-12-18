@@ -97,22 +97,29 @@ go.mod.cachedir:
 # point to tool cache.
 build.init: $(CROSSPLANE_CLI)
 
+# The base URL of the Stalwart management API that run and dev give the
+# provider, which has no default: make run SERVER_URL=https://mail.example.com
+SERVER_URL ?=
+
+server-url.check:
+	@if [ -z "$(SERVER_URL)" ]; then $(ERR) SERVER_URL is required, such as SERVER_URL=https://mail.example.com; false; fi
+
 # This is for running out-of-cluster locally, and is for convenience. Running
 # this make target will print out the command which was used. For more control,
 # try running the binary directly with different arguments.
-run: go.build
+run: go.build server-url.check
 	@$(INFO) Running Crossplane locally out-of-cluster . . .
 	@# To see other arguments that can be provided, run the command with --help instead
-	$(GO_OUT_DIR)/provider --debug
+	$(GO_OUT_DIR)/provider --debug --server-url=$(SERVER_URL)
 
-dev: $(KIND) $(KUBECTL)
+dev: server-url.check $(KIND) $(KUBECTL)
 	@$(INFO) Creating kind cluster
 	@$(KIND) create cluster --name=$(PROJECT_NAME)-dev
 	@$(KUBECTL) cluster-info --context kind-$(PROJECT_NAME)-dev
 	@$(INFO) Installing Stalwart provider CRDs
 	@$(KUBECTL) apply -R -f package/crds
 	@$(INFO) Starting Stalwart provider controllers
-	@$(GO) run cmd/provider/main.go --debug
+	@$(GO) run cmd/provider/main.go --debug --server-url=$(SERVER_URL)
 
 dev-clean: $(KIND) $(KUBECTL)
 	@$(INFO) Deleting kind cluster
@@ -122,11 +129,26 @@ dev-clean: $(KIND) $(KUBECTL)
 # and wait until the provider is healthy and running. The package is installed
 # by a sub-make so that make -j cannot start it before the package is built and
 # Crossplane runs.
-local-deploy: build controlplane.up
-	@$(MAKE) local.xpkg.deploy.provider.$(PROJECT_NAME)
+# The provider needs --server-url, which the runtime configuration in
+# LOCAL_DRC_FILE gives it; the deploy target needs yq to read that file.
+#
+# A Deployment is Available as soon as its pod starts, even when the provider
+# exits at once, so local-deploy then waits until the provider's pod is
+# Ready, gives a crash time to show, and requires the pod still Ready with no
+# restart.
+LOCAL_DRC_FILE := cluster/local/runtimeconfig.yaml
+PROVIDER_POD := -n crossplane-system pod -l pkg.crossplane.io/provider=$(PROJECT_NAME)
+
+local-deploy: build controlplane.up $(YQ)
+	@$(MAKE) local.xpkg.deploy.provider.$(PROJECT_NAME) DRC_FILE=$(LOCAL_DRC_FILE)
 	@$(INFO) running locally built provider
 	@$(KUBECTL) wait provider.pkg $(PROJECT_NAME) --for condition=Healthy --timeout 5m
 	@$(KUBECTL) -n crossplane-system wait --for=condition=Available deployment --all --timeout=5m
+	@$(KUBECTL) wait $(PROVIDER_POD) --for=condition=Ready --timeout=5m
+	@sleep 30
+	@$(KUBECTL) wait $(PROVIDER_POD) --for=condition=Ready --timeout=10s
+	@restarts="$$($(KUBECTL) get $(PROVIDER_POD) -o jsonpath='{.items[*].status.containerStatuses[*].restartCount}')"; \
+		if [ -z "$$restarts" ] || echo "$$restarts" | grep -q '[1-9]'; then $(ERR) the provider restarted: "$$restarts"; false; fi
 	@$(OK) running locally built provider
 
 # Validate every example manifest against the generated CRDs. Needs kubectl and
@@ -136,7 +158,7 @@ validate-examples:
 	@./hack/validate-examples.sh || $(FAIL)
 	@$(OK) validating example manifests
 
-.PHONY: submodules fallthrough run dev dev-clean local-deploy validate-examples
+.PHONY: submodules fallthrough server-url.check run dev dev-clean local-deploy validate-examples
 
 # ====================================================================================
 # Special Targets

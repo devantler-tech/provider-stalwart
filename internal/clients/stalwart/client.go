@@ -43,8 +43,12 @@ func userAgent() string { return "provider-stalwart/" + version.Version }
 // can write, because they decide where the provider sends its API keys.
 type Settings struct {
 	// ServerURL is the base URL of the server's management API, such as
-	// http://stalwart.mail.svc:8080. The provider posts to <ServerURL>/jmap.
+	// https://mail.example.com. The provider posts to <ServerURL>/jmap.
 	ServerURL string
+	// AllowHTTP accepts an http ServerURL, which sends the API key
+	// unencrypted. Only for a network path that is encrypted below HTTP,
+	// such as a cluster network that encrypts the traffic between pods.
+	AllowHTTP bool
 	// HTTPClient sends every request. It must not follow redirects.
 	HTTPClient *http.Client
 }
@@ -77,10 +81,20 @@ func (s Settings) complete() (Settings, error) {
 	if s.ServerURL == "" || err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return s, errors.New("the Stalwart server URL must be an absolute URL without credentials, query or fragment")
 	}
-	if u.Scheme != "https" && u.Scheme != "http" {
-		return s, errors.New("the Stalwart server URL must use http or https")
+	return s, checkScheme(u.Scheme, s.AllowHTTP)
+}
+
+// checkScheme accepts https, and http only when allowHTTP is set: http sends
+// the API key unencrypted.
+func checkScheme(scheme string, allowHTTP bool) error {
+	switch {
+	case scheme == "https", scheme == "http" && allowHTTP:
+		return nil
+	case scheme == "http":
+		return errors.New("the Stalwart server URL uses http, which sends the API key unencrypted: use https, or allow http only where the network path is encrypted")
+	default:
+		return errors.New("the Stalwart server URL must use https")
 	}
-	return s, nil
 }
 
 // CheckSettings reports whether the settings are usable, so that the

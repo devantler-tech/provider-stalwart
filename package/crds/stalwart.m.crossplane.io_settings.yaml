@@ -167,6 +167,13 @@ spec:
                       type: string
                     type: array
                     x-kubernetes-list-type: set
+                  reloadPending:
+                    description: |-
+                      ReloadPending is true from the moment the provider writes to the
+                      object until a reload of the server's settings succeeds: until then
+                      the server may still serve its old settings. While it is true, the
+                      Setting is not up to date and the provider reloads again.
+                    type: boolean
                 type: object
               conditions:
                 description: Conditions of the resource.

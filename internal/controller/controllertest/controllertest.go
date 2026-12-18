@@ -19,7 +19,7 @@ func Client(t *testing.T) (*stalwarttest.Server, *stalwart.Client) {
 	t.Helper()
 	srv := stalwarttest.New()
 	t.Cleanup(srv.Close)
-	c, err := stalwart.New(stalwart.Settings{ServerURL: srv.URL}, stalwarttest.Key)
+	c, err := stalwart.New(stalwart.Settings{ServerURL: srv.URL, AllowHTTP: true}, stalwarttest.Key)
 	if err != nil {
 		t.Fatalf("stalwart.New: %v", err)
 	}

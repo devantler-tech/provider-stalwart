@@ -45,6 +45,11 @@ type SettingObservation struct {
 	// the spec, as of the last observation.
 	// +listType=set
 	Differs []string `json:"differs,omitempty"`
+	// ReloadPending is true from the moment the provider writes to the
+	// object until a reload of the server's settings succeeds: until then
+	// the server may still serve its old settings. While it is true, the
+	// Setting is not up to date and the provider reloads again.
+	ReloadPending bool `json:"reloadPending,omitempty"`
 }
 
 // A SettingSpec defines the desired state of a Setting.

@@ -19,7 +19,7 @@ import (
 
 func client(t *testing.T, url, key string) *stalwart.Client {
 	t.Helper()
-	c, err := stalwart.New(stalwart.Settings{ServerURL: url}, key)
+	c, err := stalwart.New(stalwart.Settings{ServerURL: url, AllowHTTP: true}, key)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -27,24 +27,31 @@ func client(t *testing.T, url, key string) *stalwart.Client {
 }
 
 func TestCheckSettings(t *testing.T) {
-	for url, ok := range map[string]bool{
-		"http://stalwart.mail.svc:8080":   true,
-		"https://mail.example.com/":       true,
-		"":                                false,
-		"stalwart:8080":                   false,
-		"ftp://stalwart":                  false,
-		"http://user:pass@stalwart:8080":  false,
-		"http://stalwart:8080?next=other": false,
-		"http://stalwart:8080#fragment":   false,
+	for _, tc := range []struct {
+		url       string
+		allowHTTP bool
+		ok        bool
+	}{
+		{url: "https://mail.example.com/", ok: true},
+		{url: "https://mail.example.com", allowHTTP: true, ok: true},
+		{url: "http://stalwart.mail.svc:8080", allowHTTP: true, ok: true},
+		{url: "http://stalwart.mail.svc:8080"},
+		{url: ""},
+		{url: "stalwart:8080", allowHTTP: true},
+		{url: "ftp://stalwart", allowHTTP: true},
+		{url: "https://user:pass@mail.example.com"},
+		{url: "https://mail.example.com?next=other"},
+		{url: "https://mail.example.com#fragment"},
 	} {
-		if err := stalwart.CheckSettings(stalwart.Settings{ServerURL: url}); (err == nil) != ok {
-			t.Errorf("CheckSettings(%q) = %v, want ok %v", url, err, ok)
+		err := stalwart.CheckSettings(stalwart.Settings{ServerURL: tc.url, AllowHTTP: tc.allowHTTP})
+		if (err == nil) != tc.ok {
+			t.Errorf("CheckSettings(%q, allow http %t) = %v, want ok %t", tc.url, tc.allowHTTP, err, tc.ok)
 		}
 	}
 }
 
 func TestNewRefusesAnEmptyKey(t *testing.T) {
-	if _, err := stalwart.New(stalwart.Settings{ServerURL: "http://stalwart:8080"}, " \n"); err == nil {
+	if _, err := stalwart.New(stalwart.Settings{ServerURL: "https://mail.example.com"}, " \n"); err == nil {
 		t.Fatal("New accepted an empty API key")
 	}
 }
@@ -140,5 +147,16 @@ func TestAnswersToOtherCallsAreRefused(t *testing.T) {
 	defer srv.Close()
 	if _, err := client(t, srv.URL, stalwarttest.Key).GetSingleton(context.Background(), "Http"); err == nil {
 		t.Fatal("accepted an answer to another method")
+	}
+}
+
+func TestNewRefusesHTTPUnlessAllowed(t *testing.T) {
+	s := stalwarttest.New()
+	defer s.Close()
+	if _, err := stalwart.New(stalwart.Settings{ServerURL: s.URL}, stalwarttest.Key); err == nil {
+		t.Fatal("New accepted an http server URL without AllowHTTP")
+	}
+	if len(s.Calls) != 0 {
+		t.Errorf("a refused client reached the server: %v", s.Calls)
 	}
 }

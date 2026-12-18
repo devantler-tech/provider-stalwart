@@ -35,6 +35,7 @@ of its own; no Stalwart SDK exists in Go.
 | `cmd/provider`                           | the provider binary                                                          |
 | `examples/**`                            | install, provider configs and a `Setting` (placeholders, no secrets)         |
 | `hack/validate-examples.sh`              | applies `examples/` to a throwaway cluster with `--dry-run=server` (CI)      |
+| `cluster/local/runtimeconfig.yaml`       | the runtime configuration, with `--server-url`, that `make local-deploy` uses |
 | `build/`                                 | the `crossplane/build` submodule: make targets for build, lint, test, xpkg   |
 
 ## Authentication
@@ -47,9 +48,11 @@ source is `Secret`.
 
 The server URL is the required `--server-url` flag. It reads no environment variable, and no
 Kubernetes object can set it, so whoever can write a provider config or a managed resource cannot
-send the key to another host. `CheckSettings` refuses a URL that is not absolute `http` or `https`,
-or that has user information, a query or a fragment. The HTTP client refuses redirects and has a
-30-second timeout; the client never retries, because the managed reconciler does.
+send the key to another host. `CheckSettings` refuses a URL that is not absolute `https`, or
+`http` with the `--allow-http` flag (only for a network path encrypted below HTTP, such as a
+cluster network that encrypts pod traffic), or that has user information, a query or a fragment.
+The HTTP client refuses redirects and has a 30-second timeout; the client never retries, because
+the managed reconciler does. `TestCheckSettings` and `TestNewRefusesHTTPUnlessAllowed` guard it.
 
 ## Behaviour that must not regress
 
@@ -83,6 +86,17 @@ or that has user information, a query or a fragment. The HTTP client refuses red
   nothing. `TestCreateAdoptsWithoutWritingWhenNothingDiffers`,
   `TestCreateSetsWhatDiffersKeepingUnmanagedKeysAndReloads`, `TestAnotherVariantReplacesTheWholeValue`
   and `TestSubsetAndMerge` guard it.
+- **A write is reloaded, however late.** `set` marks `status.atProvider.reloadPending` before it
+  sends an update, and only a successful `ReloadSettings` clears it. While it is set, `Observe`
+  reports the `Setting` out of date (or missing, without an external name) and `set` reloads even
+  when nothing differs. crossplane-runtime saves the status when `Create` or `Update` fails, so the
+  mark outlives a failed reload and a restart; only a crash between the update and that status
+  write loses it. `TestAFailedReloadStaysPendingUntilAReloadSucceeds` and
+  `TestAPendingReloadIsNotUpToDate` guard it.
+- **Settings of one object never undo each other.** `set` holds a per-object mutex from its read to
+  the reload, so two `Setting`s that manage different keys of one property cannot write back a stale
+  value. It does not cover other writers, such as the web administration.
+  `TestConcurrentSettingsKeepEachOthersKeys` guards it; it fails without the lock.
 - **The annotation says a singleton is managed.** A `Setting` is never created, so with `[Observe]`
   and no external name, `Observe` reads the live values but reports that the object does not exist;
   an external name other than the object type is an error. `TestObserveBeforeCreateReportsTheObjectMissing`
@@ -107,6 +121,7 @@ is mirrored by `stalwarttest`:
 ## Validate before every PR
 
 ```sh
+make submodules          # an ordinary clone lacks the build submodule that every make target needs
 make generate            # go generate ./apis/... + go mod tidy; never hand-edit generated output
 git diff --exit-code     # generated tree must be clean (no codegen drift)
 go build ./...           # compiles
@@ -116,7 +131,8 @@ make lint                # golangci-lint, 0 issues
 ```
 
 `make build` additionally assembles the Crossplane package image (xpkg) — it needs Docker and is what CI
-publishes on release. `make local-deploy` installs it into Crossplane on a kind cluster, and
+publishes on release. `make local-deploy` installs it into Crossplane on a kind cluster and requires
+the provider's pod to stay Ready, with no restart, for 30 seconds, and
 `hack/validate-examples.sh` dry-runs `examples/` against a disposable cluster; CI runs both. No test
 ever contacts a real Stalwart server.
 

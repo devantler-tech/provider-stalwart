@@ -5,6 +5,11 @@
 # --server-url argument names, set here through a DeploymentRuntimeConfig. A
 # ProviderConfig or ClusterProviderConfig names the API key; see
 # examples/providerconfig/.
+#
+# The URL must use https. To reach the server inside the cluster over plain
+# http instead, such as http://stalwart.mail.svc:8080, also pass --allow-http,
+# but only where the cluster network encrypts the traffic between pods: the
+# key is sent unencrypted otherwise.
 apiVersion: pkg.crossplane.io/v1
 kind: Provider
 metadata:
@@ -27,4 +32,4 @@ spec:
           containers:
             - name: package-runtime
               args:
-                - --server-url=http://stalwart.mail.svc:8080
+                - --server-url=https://mail.example.com

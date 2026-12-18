@@ -28,8 +28,13 @@ type Server struct {
 	Singletons map[string]map[string]any
 	// Refuse makes a /set of these properties fail validation.
 	Refuse []string
+	// FailReload makes every ReloadSettings action fail.
+	FailReload bool
 	// Reloads counts the ReloadSettings actions.
 	Reloads int
+	// BeforeGetAnswer, when set, runs before the answer to each /get call is
+	// sent, outside the lock, so a test can make two calls interleave.
+	BeforeGetAnswer func()
 	// Calls lists the JMAP methods called, in order.
 	Calls []string
 }
@@ -75,12 +80,19 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Lock()
-	defer s.Unlock()
 	s.Calls = append(s.Calls, c.method)
 	name, result := s.answer(c.method, c.args)
-	if err := json.NewEncoder(w).Encode(map[string]any{"methodResponses": []any{[]any{name, result, c.tag}}}); err != nil {
+	b, err := json.Marshal(map[string]any{"methodResponses": []any{[]any{name, result, c.tag}}})
+	hook := s.BeforeGetAnswer
+	s.Unlock()
+	if err != nil {
 		http.Error(w, "cannot encode the answer", http.StatusInternalServerError)
+		return
 	}
+	if hook != nil && strings.HasSuffix(c.method, "/get") {
+		hook()
+	}
+	_, _ = w.Write(b)
 }
 
 // decodeCall decodes a request that holds exactly one method call and uses
@@ -183,6 +195,10 @@ func (s *Server) action(args map[string]json.RawMessage) any {
 	_ = json.Unmarshal(args["create"], &create)
 	created, notCreated := map[string]any{}, map[string]any{}
 	for id, a := range create {
+		if s.FailReload {
+			notCreated[id] = map[string]any{typeKey: "serverFail"}
+			continue
+		}
 		if a["@type"] != "ReloadSettings" {
 			notCreated[id] = map[string]any{typeKey: "invalidProperties"}
 			continue

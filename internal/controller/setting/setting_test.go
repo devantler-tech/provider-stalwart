@@ -9,7 +9,10 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/meta"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
@@ -176,5 +179,96 @@ func TestSubsetAndMerge(t *testing.T) {
 	}
 	if d := differing(map[string]any{"b": 1.0, "a": 1.0}, map[string]any{}); !slices.Equal(d, []string{"a", "b"}) {
 		t.Errorf("differing = %v", d)
+	}
+}
+
+func TestAFailedReloadStaysPendingUntilAReloadSucceeds(t *testing.T) {
+	srv, c := controllertest.Client(t)
+	ctx := context.Background()
+	cr := setting("Http", `{"useXForwarded": true}`, false)
+	srv.FailReload = true
+	if _, err := NewExternal(c).Create(ctx, cr); err == nil {
+		t.Fatal("Create succeeded although the reload failed")
+	}
+	if !cr.Status.AtProvider.ReloadPending || meta.GetExternalName(cr) != "" {
+		t.Fatalf("after a failed reload: pending %t, external name %q", cr.Status.AtProvider.ReloadPending, meta.GetExternalName(cr))
+	}
+	if srv.Singletons["Http"]["useXForwarded"] != true {
+		t.Fatal("the server did not store the change")
+	}
+
+	// The stored value now matches the spec, but the reload is still owed.
+	srv.FailReload = false
+	if obs, err := NewExternal(c).Observe(ctx, cr); err != nil || obs.ResourceExists {
+		t.Fatalf("Observe = %+v, %v; want missing, so that Create runs again", obs, err)
+	}
+	if _, err := NewExternal(c).Create(ctx, cr); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if updates := slices.Index(srv.Calls, "x:Http/set"); srv.Reloads != 1 || updates < 0 || slices.Contains(srv.Calls[updates+1:], "x:Http/set") || cr.Status.AtProvider.ReloadPending {
+		t.Errorf("after the retry: reloads %d, calls %v (want one update), pending %t", srv.Reloads, srv.Calls, cr.Status.AtProvider.ReloadPending)
+	}
+	if obs, err := NewExternal(c).Observe(ctx, cr); err != nil || !obs.ResourceUpToDate {
+		t.Errorf("Observe after the reload = %+v, %v; want up to date", obs, err)
+	}
+}
+
+func TestAPendingReloadIsNotUpToDate(t *testing.T) {
+	srv, c := controllertest.Client(t)
+	ctx := context.Background()
+	cr := setting("Http", `{"useXForwarded": false}`, true)
+	cr.Status.AtProvider.ReloadPending = true
+	obs, err := NewExternal(c).Observe(ctx, cr)
+	if err != nil || !obs.ResourceExists || obs.ResourceUpToDate || !strings.Contains(obs.Diff, "reload") {
+		t.Fatalf("Observe = %+v, %v; want existing, out of date because of the reload", obs, err)
+	}
+	if _, err := NewExternal(c).Update(ctx, cr); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	if srv.Reloads != 1 || slices.Contains(srv.Calls, "x:Http/set") || cr.Status.AtProvider.ReloadPending {
+		t.Errorf("Update: reloads %d, calls %v (want the reload only), pending %t", srv.Reloads, srv.Calls, cr.Status.AtProvider.ReloadPending)
+	}
+}
+
+// TestConcurrentSettingsKeepEachOthersKeys makes the reads of two Settings
+// that manage different keys of one property interleave, when they can: the
+// first read waits for the second. Without the per-object lock, both write
+// back what they read and one change is lost.
+func TestConcurrentSettingsKeepEachOthersKeys(t *testing.T) {
+	srv, c := controllertest.Client(t)
+	second := make(chan struct{})
+	var gets atomic.Int32
+	srv.BeforeGetAnswer = func() {
+		if gets.Add(1) == 1 {
+			select {
+			case <-second:
+			case <-time.After(300 * time.Millisecond):
+			}
+			return
+		}
+		select {
+		case <-second:
+		default:
+			close(second)
+		}
+	}
+	a := setting("Http", `{"rateLimitAnonymous": {"count": 50}}`, true)
+	b := setting("Http", `{"rateLimitAnonymous": {"period": "2m"}}`, true)
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	for i, cr := range []*v1alpha1.Setting{a, b} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, errs[i] = NewExternal(c).Update(context.Background(), cr)
+		}()
+	}
+	wg.Wait()
+	if errs[0] != nil || errs[1] != nil {
+		t.Fatalf("Update errors: %v", errs)
+	}
+	want := map[string]any{"count": float64(50), "period": "2m"}
+	if got := srv.Singletons["Http"]["rateLimitAnonymous"]; !reflect.DeepEqual(got, want) {
+		t.Errorf("rateLimitAnonymous = %v, want %v: one Setting undid the other's change", got, want)
 	}
 }
