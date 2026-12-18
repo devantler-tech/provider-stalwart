@@ -99,8 +99,9 @@ defaults to off, so no informer brings other Secrets into its memory.
   fails, so the mark survives a crash at any point. Only a successful `ReloadSettings` clears it.
   - While it is set, `Observe` still reads and lists the differing properties, but reports the
     `Setting` out of date (or missing, without an external name). When the management policies allow
-    `Create` or `Update`, a value it cannot read or compare does not stop it; for an Observe-only
-    `Setting`, which never sends the reload, it reports the error. `set` then sends the owed reload before anything else, so neither a
+    the method that sends the reload (`Update` for a `Setting` with an external name, `Create` for
+    one without), a value it cannot read or compare does not stop it; otherwise, as for an
+    Observe-only `Setting`, it reports the error. `set` then sends the owed reload before anything else, so neither a
     refused value nor a refused update holds it up.
   - A refusal (`SetError` or `MethodError`: the server stored nothing) clears the mark of the new
     update; after any other failed update the server may have stored it, so the mark stays.

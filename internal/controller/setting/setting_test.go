@@ -479,18 +479,35 @@ func TestAPendingReloadStillShowsDrift(t *testing.T) {
 	}
 }
 
-// TestAPendingReloadReportsAFailedReadWhenItCannotWrite: an Observe-only
-// Setting never sends the reload, so a value it cannot compare is reported
-// rather than passed over.
+// TestAPendingReloadReportsAFailedReadWhenItCannotWrite: a failed read is
+// passed over only when the reconciler will call the method that sends the
+// reload: Update for a Setting with an external name, Create for one without.
 func TestAPendingReloadReportsAFailedReadWhenItCannotWrite(t *testing.T) {
-	srv, c := controllertest.Client(t)
-	cr := setting("Http", `{"rateLimitAnonymous/count": 50}`, true)
-	cr.Status.AtProvider.ReloadPending = true
-	cr.SetManagementPolicies(xpv2.ManagementPolicies{xpv2.ManagementActionObserve})
-	if _, err := ext(c).Observe(context.Background(), cr); err == nil {
-		t.Error("an Observe-only Setting passed over a value it cannot compare")
-	}
-	if srv.Reloads != 0 {
-		t.Errorf("reloads %d; Observe never reloads", srv.Reloads)
+	o, cr8, up := xpv2.ManagementActionObserve, xpv2.ManagementActionCreate, xpv2.ManagementActionUpdate
+	for name, tc := range map[string]struct {
+		named    bool
+		policies xpv2.ManagementPolicies
+		wantErr  bool
+	}{
+		"observe only":                      {named: true, policies: xpv2.ManagementPolicies{o}, wantErr: true},
+		"existing, create but no update":    {named: true, policies: xpv2.ManagementPolicies{o, cr8}, wantErr: true},
+		"missing, update but no create":     {named: false, policies: xpv2.ManagementPolicies{o, up}, wantErr: true},
+		"existing, update":                  {named: true, policies: xpv2.ManagementPolicies{o, up}},
+		"missing, create":                   {named: false, policies: xpv2.ManagementPolicies{o, cr8}},
+		"existing, all":                     {named: true, policies: xpv2.ManagementPolicies{xpv2.ManagementActionAll}},
+		"existing, the default (no policy)": {named: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv, c := controllertest.Client(t)
+			cr := setting("Http", `{"rateLimitAnonymous/count": 50}`, tc.named)
+			cr.Status.AtProvider.ReloadPending = true
+			cr.SetManagementPolicies(tc.policies)
+			if _, err := ext(c).Observe(context.Background(), cr); (err != nil) != tc.wantErr {
+				t.Errorf("Observe error = %v, want an error: %t", err, tc.wantErr)
+			}
+			if srv.Reloads != 0 {
+				t.Errorf("reloads %d; Observe never reloads", srv.Reloads)
+			}
+		})
 	}
 }

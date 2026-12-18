@@ -22,6 +22,9 @@ env:
   DOCKER_BUILDX_VERSION: "v0.34.1"
 
 jobs:
+  # Skips the jobs only for a tree that an earlier run already validated.
+  # There is no documentation-only shortcut: a rename is judged by its new
+  # name only, so renaming go.mod to go.md would have skipped every check.
   detect-noop:
     runs-on: ubuntu-24.04
     outputs:
@@ -32,7 +35,6 @@ jobs:
         uses: fkirc/skip-duplicate-actions@f75f66ce1886f00957d99748a42c724f4330bdcf # v5.3.1
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          paths_ignore: '["**.md", "**.png", "**.jpg"]'
           do_not_skip: '["workflow_dispatch", "schedule", "push"]'
 
   lint:

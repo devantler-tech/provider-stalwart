@@ -250,13 +250,16 @@ func (e *external) set(ctx context.Context, cr *v1alpha1.Setting) error {
 	return nil
 }
 
-// mayWrite reports whether cr's management policies let the provider write,
-// and so send a reload it owes. No policies is the default: all of them.
+// mayWrite reports whether the managed reconciler will call the method that
+// sends a reload cr owes: Update for a Setting with an external name, Create
+// for one without. No policies is the default: all of them.
 func mayWrite(cr *v1alpha1.Setting) bool {
+	needs := xpv2.ManagementActionUpdate
+	if meta.GetExternalName(cr) == "" {
+		needs = xpv2.ManagementActionCreate
+	}
 	p := cr.GetManagementPolicies()
-	return len(p) == 0 || slices.ContainsFunc(p, func(a xpv2.ManagementAction) bool {
-		return a == xpv2.ManagementActionAll || a == xpv2.ManagementActionCreate || a == xpv2.ManagementActionUpdate
-	})
+	return len(p) == 0 || slices.Contains(p, xpv2.ManagementActionAll) || slices.Contains(p, needs)
 }
 
 // reloadOwed sends the reload an earlier write still owes, if any.
