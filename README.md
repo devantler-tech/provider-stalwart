@@ -113,7 +113,10 @@ one is merged onto it, so the keys the spec leaves out keep their live values; a
 `@type`, which picks another variant, replaces the live value. After a change the provider asks the
 server to reload its settings (`ReloadSettings`), as Stalwart's documentation says an apply
 should end. Until a reload succeeds, `status.atProvider.reloadPending` is `true` and the `Setting` is
-not up to date, so the provider keeps trying to reload, even once the stored values match the spec.
+not up to date, so the provider keeps trying to reload, even once the stored values match the spec,
+as long as the management policies let it write (`Update`, or `Create` for a `Setting` without an
+external name). An Observe-only `Setting` never sends a reload, so wait until `reloadPending` is no
+longer `true` before you take write access away from a `Setting`.
 It saves that mark to the status before it writes, so not even a crash loses it. A reload still
 owed is sent after the `Setting`'s next change, so once a revert in Git is written, the `Setting`'s
 reload never serves the change you reverted. When the server refuses the change, or a value cannot
@@ -186,10 +189,17 @@ The server URL is a flag of the provider and the API key is in a Secret, so the 
 separately. While only one of them has changed, the provider sends one server's key to the other,
 even just to observe. To move the provider to another server:
 
-1. Pause every `Setting` with the `crossplane.io/paused: "true"` annotation. A reconcile that starts
-   after that never reads the key or calls the server.
-2. Wait two minutes. A reconcile that started before the pause may still read the key, but it ends
-   within 90 seconds: a one-minute timeout plus 30 seconds of grace.
+1. Pause every `Setting` with the `crossplane.io/paused: "true"` annotation.
+2. Wait until the provider has seen every pause, which it shows with the `ReconcilePaused` reason
+   on the `Synced` condition. The provider never reconciles one `Setting` twice at once, so by then
+   no earlier reconcile of it is still running, and every later one stops before it reads the key
+   or calls the server:
+
+   ```sh
+   kubectl wait settings.stalwart.m.crossplane.io --all -A --timeout=10m \
+     --for=jsonpath='{.status.conditions[?(@.type=="Synced")].reason}=ReconcilePaused'
+   ```
+
 3. Change both the URL and the Secret, and wait until the new provider pod runs.
 4. Remove the annotations.
 

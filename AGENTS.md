@@ -78,10 +78,11 @@ defaults to off, so no informer brings other Secrets into its memory.
   Secret in the `ProviderConfig`'s.
 - **The URL and the key change separately.** `--server-url` is a flag and the key is a Secret, so a
   server move that changes one before the other sends one server's key to the other. The README's
-  Operate section says to pause every `Setting` (`crossplane.io/paused`) and wait two minutes first:
-  the managed reconciler returns for a paused resource before `Connect`, which reads the key, and a
-  reconcile that started before the pause ends within its one-minute timeout plus 30 seconds of
-  grace (crossplane-runtime's defaults; this provider sets no timeout of its own).
+  Operate section says to pause every `Setting` (`crossplane.io/paused`) and wait until each shows
+  the `ReconcilePaused` reason first. The managed reconciler returns for a paused resource before
+  `Connect`, which reads the key, and the workqueue never processes one object twice at once, so
+  once a `Setting` shows it, no earlier reconcile of it is still running. Waiting a fixed time does
+  not do: the provider may see the annotation late.
 - **Delete changes nothing in Stalwart, and deletion never waits on it.** A singleton cannot be
   deleted. The `Setting` connector leaves `Deletes` false, so a resource being deleted gets a client
   that reports it gone without calling Stalwart, and the finalizer comes off even when the server or
@@ -108,6 +109,8 @@ defaults to off, so no informer brings other Secrets into its memory.
     the method that sends the reload (`Update` for a `Setting` with an external name, `Create` for
     one without), a value it cannot read or compare does not stop it; otherwise, as for an
     Observe-only `Setting`, it reports the error.
+  - An Observe-only `Setting` never sends a reload it owes, by design: Observe stays read-only. The
+    README says to wait until `reloadPending` clears before taking write access away.
   - `set` folds an owed reload into the reload after its write, so a change the spec has since
     withdrawn is never activated on its own. It sends the owed reload at once when the value cannot
     be read or compared, or when the server refuses the update, so neither holds it up; that
