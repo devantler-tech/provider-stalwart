@@ -54,7 +54,7 @@ func TestObserveBeforeCreateReportsTheObjectMissing(t *testing.T) {
 	if err != nil || obs.ResourceExists {
 		t.Fatalf("Observe = %+v, %v; want missing", obs, err)
 	}
-	if !reflect.DeepEqual(cr.Status.AtProvider.Differs, []string{"usePermissiveCors"}) {
+	if !reflect.DeepEqual(cr.Status.AtProvider.Differs, []string{cors}) {
 		t.Errorf("differs = %v", cr.Status.AtProvider.Differs)
 	}
 }
@@ -146,7 +146,7 @@ func TestRefusals(t *testing.T) {
 		t.Errorf("refused resources reached the server: %v", srv.Calls)
 	}
 
-	srv.Refuse = []string{"usePermissiveCors"}
+	srv.Refuse = []string{cors}
 	_, err := ext(c).Update(ctx, setting("Http", `{"usePermissiveCors": true}`, true))
 	if err == nil || !strings.Contains(err.Error(), "validationFailed") || strings.Contains(err.Error(), "secret value") {
 		t.Errorf("Update error = %v, want validationFailed without the server's description", err)
@@ -198,7 +198,7 @@ func TestAFailedReloadStaysPendingUntilAReloadSucceeds(t *testing.T) {
 	if !cr.Status.AtProvider.ReloadPending || meta.GetExternalName(cr) != "" {
 		t.Fatalf("after a failed reload: pending %t, external name %q", cr.Status.AtProvider.ReloadPending, meta.GetExternalName(cr))
 	}
-	if srv.Singletons["Http"]["usePermissiveCors"] != true {
+	if srv.Singletons["Http"][cors] != true {
 		t.Fatal("the server did not store the change")
 	}
 
@@ -298,7 +298,7 @@ func newClient(t *testing.T, srv *stalwarttest.Server) *stalwart.Client {
 func TestAnOwedReloadGoesBeforeARefusedUpdate(t *testing.T) {
 	srv, c := controllertest.Client(t)
 	ctx := context.Background()
-	srv.Refuse = []string{"usePermissiveCors"}
+	srv.Refuse = []string{cors}
 	cr := setting("Http", `{"usePermissiveCors": true}`, true)
 	cr.Status.AtProvider.ReloadPending = true
 	if _, err := ext(c).Update(ctx, cr); err == nil {
@@ -355,6 +355,9 @@ func TestNumbersKeepTheirDigits(t *testing.T) {
 		t.Errorf("merged = %s, %v; want the live period's digits kept", b, err)
 	}
 }
+
+// cors is the Http property most tests manage.
+const cors = "usePermissiveCors"
 
 // ext builds the external client as Setup does, with a status save that
 // always succeeds.
@@ -421,5 +424,56 @@ func TestAnOwedReloadIsNotHeldUpByARefusedValue(t *testing.T) {
 	}
 	if _, err := ext(c).Observe(ctx, cr); err == nil {
 		t.Error("Observe accepted a property name with a slash once nothing was owed")
+	}
+}
+
+// TestACreateSavesTheMarkItClears: after Create, the managed reconciler puts
+// back the status the API server holds, so a mark Create cleared only in
+// memory would come back and cost a reload on every retry.
+func TestACreateSavesTheMarkItClears(t *testing.T) {
+	for name, tc := range map[string]struct {
+		value         string
+		refuse, owed  bool
+		wantErr       bool
+		wantReloads   int
+		wantHTTPWrite bool
+	}{
+		"a successful write":               {value: `{"usePermissiveCors": true}`, wantReloads: 1, wantHTTPWrite: true},
+		"a refused write":                  {value: `{"usePermissiveCors": true}`, refuse: true, wantErr: true, wantHTTPWrite: true},
+		"an owed reload, then a bad value": {value: `{"rateLimitAnonymous/count": 50}`, owed: true, wantErr: true, wantReloads: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv, c := controllertest.Client(t)
+			if tc.refuse {
+				srv.Refuse = []string{cors}
+			}
+			cr := setting("Http", tc.value, false)
+			cr.Status.AtProvider.ReloadPending = tc.owed
+			stored := *cr.Status.DeepCopy()
+			save := func(_ context.Context, cr *v1alpha1.Setting) error {
+				stored = *cr.Status.DeepCopy()
+				return nil
+			}
+			_, err := NewExternal(c, save).Create(context.Background(), cr)
+			if (err != nil) != tc.wantErr || srv.Reloads != tc.wantReloads || slices.Contains(srv.Calls, "x:Http/set") != tc.wantHTTPWrite {
+				t.Fatalf("Create = %v, reloads %d, calls %v", err, srv.Reloads, srv.Calls)
+			}
+			cr.Status = stored
+			if cr.Status.AtProvider.ReloadPending {
+				t.Error("the stored status still owes a reload")
+			}
+		})
+	}
+}
+
+// TestAPendingReloadStillShowsDrift: a pending reload does not hide which
+// properties differ, so an Observe-only Setting keeps showing drift.
+func TestAPendingReloadStillShowsDrift(t *testing.T) {
+	_, c := controllertest.Client(t)
+	cr := setting("Http", `{"usePermissiveCors": true}`, true)
+	cr.Status.AtProvider.ReloadPending = true
+	obs, err := ext(c).Observe(context.Background(), cr)
+	if err != nil || obs.ResourceUpToDate || !reflect.DeepEqual(cr.Status.AtProvider.Differs, []string{cors}) || !cr.Status.AtProvider.ReloadPending {
+		t.Errorf("Observe = %+v, %v, status %+v; want the differing property and the pending reload", obs, err, cr.Status.AtProvider)
 	}
 }

@@ -101,31 +101,32 @@ func (e *external) Observe(ctx context.Context, cr *v1alpha1.Setting) (managed.E
 	if err := reconciler.CheckExternalName(cr, p.Object, errExternalName); err != nil {
 		return managed.ExternalObservation{}, err
 	}
-	// A reload an earlier write owes goes to set at once, before the value is
-	// read or checked: a value the provider refuses cannot hold it up.
-	if cr.Status.AtProvider.ReloadPending {
-		cr.Status.AtProvider = v1alpha1.SettingObservation{ReloadPending: true}
-		if meta.GetExternalName(cr) == "" {
-			return managed.ExternalObservation{}, nil
-		}
-		cr.SetConditions(xpv2.Available())
-		return managed.ExternalObservation{ResourceExists: true, Diff: diffPending}, nil
-	}
+	// While a reload is owed, a value that cannot be read or compared does
+	// not stop the observation: set sends the reload before anything else.
+	pending := cr.Status.AtProvider.ReloadPending
 	want, live, err := e.read(ctx, cr)
-	if err != nil {
+	if err != nil && !pending {
 		return managed.ExternalObservation{}, err
 	}
-	differs := differing(want, live)
-	cr.Status.AtProvider = v1alpha1.SettingObservation{Differs: differs}
+	var differs []string
+	if err == nil {
+		differs = differing(want, live)
+	}
+	cr.Status.AtProvider = v1alpha1.SettingObservation{Differs: differs, ReloadPending: pending}
 	if meta.GetExternalName(cr) == "" {
 		return managed.ExternalObservation{}, nil
 	}
 	cr.SetConditions(xpv2.Available())
-	obs := managed.ExternalObservation{ResourceExists: true, ResourceUpToDate: len(differs) == 0}
+	obs := managed.ExternalObservation{ResourceExists: true, ResourceUpToDate: len(differs) == 0 && !pending}
+	var diff []string
 	if len(differs) > 0 {
 		// Property names only: their values can be private.
-		obs.Diff = "properties " + strings.Join(differs, ", ")
+		diff = append(diff, "properties "+strings.Join(differs, ", "))
 	}
+	if pending {
+		diff = append(diff, diffPending)
+	}
+	obs.Diff = strings.Join(diff, "; ")
 	return obs, nil
 }
 
@@ -197,14 +198,21 @@ func lock(object string) func() {
 // A reload an earlier write still owes goes first, so that a new write the
 // server refuses cannot hold it up. A refusal stored nothing, so it leaves
 // no reload owed; after any other failed write the server may have stored it.
+//
+// The managed reconciler puts the stored status back after Create, so set
+// saves a mark it cleared itself; otherwise the next reconcile would reload
+// again. Should that save fail, the cost is that one extra reload.
 func (e *external) set(ctx context.Context, cr *v1alpha1.Setting) error {
 	p := cr.Spec.ForProvider
 	defer lock(p.Object)()
-	if cr.Status.AtProvider.ReloadPending {
-		if err := e.client.ReloadSettings(ctx); err != nil {
-			return errors.Wrapf(err, errReloadOwed, p.Object)
+	stored := cr.Status.AtProvider.ReloadPending
+	defer func() {
+		if stored && !cr.Status.AtProvider.ReloadPending {
+			_ = e.save(ctx, cr)
 		}
-		cr.Status.AtProvider.ReloadPending = false
+	}()
+	if err := e.reloadOwed(ctx, cr); err != nil {
+		return err
 	}
 	want, live, err := e.read(ctx, cr)
 	if err != nil {
@@ -220,6 +228,7 @@ func (e *external) set(ctx context.Context, cr *v1alpha1.Setting) error {
 			cr.Status.AtProvider.ReloadPending = false
 			return errors.Wrapf(err, errSave, p.Object)
 		}
+		stored = true
 		if err := e.client.UpdateSingleton(ctx, p.Object, update); err != nil {
 			cr.Status.AtProvider.ReloadPending = !refused(err)
 			return errors.Wrapf(err, errUpdate, p.Object)
@@ -229,6 +238,18 @@ func (e *external) set(ctx context.Context, cr *v1alpha1.Setting) error {
 		}
 	}
 	cr.Status.AtProvider = v1alpha1.SettingObservation{}
+	return nil
+}
+
+// reloadOwed sends the reload an earlier write still owes, if any.
+func (e *external) reloadOwed(ctx context.Context, cr *v1alpha1.Setting) error {
+	if !cr.Status.AtProvider.ReloadPending {
+		return nil
+	}
+	if err := e.client.ReloadSettings(ctx); err != nil {
+		return errors.Wrapf(err, errReloadOwed, cr.Spec.ForProvider.Object)
+	}
+	cr.Status.AtProvider.ReloadPending = false
 	return nil
 }
 

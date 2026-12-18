@@ -60,7 +60,7 @@ func main() {
 		enableChangeLogs         = app.Flag("enable-changelogs", "Enable support for capturing change logs during reconciliation.").Default("false").Envar("ENABLE_CHANGE_LOGS").Bool()
 		changelogsSocketPath     = app.Flag("changelogs-socket-path", "Path for changelogs socket (if enabled)").Default("/var/run/changelogs/changelogs.sock").Envar("CHANGELOGS_SOCKET_PATH").String()
 
-		enableSecretCache = app.Flag("enable-secret-cache", "Enable caching of Secret objects. When true, Secrets are served from the informer cache instead of direct API calls. This reduces API server load but increases memory usage.").Default("true").Envar("ENABLE_SECRET_CACHE").Bool()
+		enableSecretCache = app.Flag("enable-secret-cache", "Cache Secret objects. Off by default: the provider then reads only the key Secrets its resources name, one direct API call per reconcile. When on, an informer caches every Secret the provider may list and watch, which keeps unrelated Secrets in its memory.").Default("false").Envar("ENABLE_SECRET_CACHE").Bool()
 
 		// Where the provider sends the API keys. It cannot come from an
 		// environment variable or a Kubernetes object a user can write.

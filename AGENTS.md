@@ -53,6 +53,8 @@ send the key to another host. `CheckSettings` refuses a URL that is not absolute
 cluster network that encrypts pod traffic), or that has user information, a query or a fragment.
 The HTTP client refuses redirects and has a 30-second timeout; the client never retries, because
 the managed reconciler does. `TestCheckSettings` and `TestNewRefusesHTTPUnlessAllowed` guard it.
+The provider reads key Secrets directly, one named Secret per reconcile: `--enable-secret-cache`
+defaults to off, so no informer brings other Secrets into its memory.
 
 ## Behaviour that must not regress
 
@@ -89,20 +91,25 @@ the managed reconciler does. `TestCheckSettings` and `TestNewRefusesHTTPUnlessAl
 - **Values are compared as the server stores them.** `desired` refuses a top-level name with `/`,
   which the server reads as a path the comparison cannot follow, before any request. Both sides
   decode with `UseNumber`, and `equal` compares integers exactly and other numbers as `float64`, so a
-  number above 2^53 neither matches a neighbour nor gets rounded when `merge` writes it back.
-  `TestRefusals` and `TestNumbersKeepTheirDigits` guard it.
-- **A write is reloaded, however late.** `set` marks `status.atProvider.reloadPending` before it
-  sends an update, and only a successful `ReloadSettings` clears it. While it is set, `Observe`
-  reports the `Setting` out of date (or missing, without an external name) without reading the
-  server or checking the value, so a value the provider refuses cannot keep `set` from running, and
-  `set` reloads even when nothing differs. That owed reload goes before any new update, so a refused update cannot hold
-  it up, and a refusal (`SetError` or `MethodError`: the server stored nothing) clears the new mark;
-  after any other failed update the server may have stored it, so the mark stays. `set` saves the
-  mark to the status through the Kubernetes API before it sends the update, and sends nothing when
-  that save fails, so the mark survives a crash at any point.
+  plain integer within the signed 64-bit range neither matches a neighbour nor gets rounded when
+  `merge` writes it back. Kubernetes rounds larger integers and exponent forms before the provider
+  sees them. `TestRefusals` and `TestNumbersKeepTheirDigits` guard it.
+- **A write is reloaded, however late.** `set` marks `status.atProvider.reloadPending` and saves
+  the mark through the Kubernetes API before it sends an update, and sends nothing when that save
+  fails, so the mark survives a crash at any point. Only a successful `ReloadSettings` clears it.
+  - While it is set, `Observe` still reads and lists the differing properties, but reports the
+    `Setting` out of date (or missing, without an external name), and a value it cannot read or
+    compare does not stop it. `set` then sends the owed reload before anything else, so neither a
+    refused value nor a refused update holds it up.
+  - A refusal (`SetError` or `MethodError`: the server stored nothing) clears the mark of the new
+    update; after any other failed update the server may have stored it, so the mark stays.
+  - The managed reconciler puts the stored status back after `Create`, so `set` saves a mark it
+    cleared itself; a failed save only costs one more reload.
+
   `TestAFailedReloadStaysPendingUntilAReloadSucceeds`, `TestAPendingReloadIsNotUpToDate`,
-  `TestAnOwedReloadGoesBeforeARefusedUpdate`, `TestAnOwedReloadIsNotHeldUpByARefusedValue`,
-  `TestTheMarkIsSavedBeforeTheWrite` and `TestNothingIsWrittenWhenTheMarkCannotBeSaved` guard it.
+  `TestAPendingReloadStillShowsDrift`, `TestAnOwedReloadGoesBeforeARefusedUpdate`,
+  `TestAnOwedReloadIsNotHeldUpByARefusedValue`, `TestTheMarkIsSavedBeforeTheWrite`,
+  `TestNothingIsWrittenWhenTheMarkCannotBeSaved` and `TestACreateSavesTheMarkItClears` guard it.
 - **Settings of one object never undo each other.** `set` holds a per-object mutex from its read to
   the reload, so two `Setting`s that manage different keys of one property cannot write back a stale
   value. It does not cover other writers, such as the web administration.

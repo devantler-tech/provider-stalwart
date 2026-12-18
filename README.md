@@ -101,8 +101,10 @@ kubectl create namespace mail
 `Authentication`, and cannot change. `value` is an object of the properties to manage, each exactly
 as the management API takes it. Properties it leaves out are not managed and keep their live values.
 A property name must not contain `/`, which the server would read as a path into another property:
-set a nested key inside its property's object instead. Numbers keep every digit, so two integers
-that a floating-point number cannot tell apart still differ.
+set a nested key inside its property's object instead. Write integers plainly, within the signed
+64-bit range: those keep every digit, so two integers that a floating-point number cannot tell apart
+still differ. Kubernetes itself rounds a larger integer, or a number written with an exponent,
+before the provider sees it.
 
 A property is compared with its live value at every level of the objects the spec sets: an object
 in the spec matches when every key it sets matches, and a key the server leaves out matches only
@@ -154,10 +156,14 @@ afterwards.
 
 The provider polls each resource every 5 minutes by default (`--poll`). Observing a `Setting` costs
 one request, to read the singleton. A change costs three: it reads the singleton again right before
-writing, updates it, and reloads the settings; before the update it also writes the `Setting`'s
-status to Kubernetes. The provider logs no API key, property value, request URL or body, and puts
-none in conditions or events; a refused change names the error type and the refused properties,
-never the server's description, which may quote a value.
+writing, updates it, and reloads the settings; before the update and after the reload it also
+writes the `Setting`'s status to Kubernetes.
+
+The provider reads a key Secret directly when it needs it and caches no Secrets, so no other Secret
+enters its memory; `--enable-secret-cache` turns on a cache of every Secret it may list. It logs no
+API key, property value, request URL or body, and puts none in conditions or events; a refused
+change names the error type and the refused properties, never the server's description, which may
+quote a value.
 
 ## Contribute
 
