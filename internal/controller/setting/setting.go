@@ -186,7 +186,8 @@ func (e *external) Disconnect(context.Context) error { return nil }
 
 // writes serializes every write and reload of every Setting. Two Settings that
 // manage different keys of one property cannot write back a value the other
-// has just changed, and reloads never overlap: Stalwart builds a reload from
+// has just changed, unless they disagree on its @type, which replaces the
+// value whole, and reloads never overlap: Stalwart builds a reload from
 // the settings it reads when the reload starts, so a slow reload could
 // otherwise install an older snapshot after a newer one.
 var writes sync.Mutex

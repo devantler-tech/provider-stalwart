@@ -129,9 +129,12 @@ be up to date before you change another one.
 `status.atProvider.differs` lists the names of the properties that differ, never their values.
 
 Several `Setting`s may manage different properties of one object, or different keys of one
-property. The provider writes one object at a time, so they never undo each other's change. It
-cannot hold off other writers, such as the web administration: a change another writer makes to an
-unmanaged key of a managed property, between the provider's read and its write, can be lost.
+property. The provider writes one `Setting` at a time, so they never undo each other's change, as
+long as `Setting`s that share a property agree on its `@type`. A `Setting` that sets another
+`@type` replaces the whole value, the other `Setting`'s keys included, so give a property's variant
+and the keys that depend on it to one `Setting`. The provider cannot hold off other writers, such
+as the web administration: a change another writer makes to an unmanaged key of a managed
+property, between the provider's read and its write, can be lost.
 
 **Never put a secret in `value`.** It is stored in plain text in the resource. Stalwart takes a
 secret property as a reference instead, such as

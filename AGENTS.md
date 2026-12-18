@@ -122,11 +122,12 @@ defaults to off, so no informer brings other Secrets into its memory.
   `TestAPendingReloadReportsAFailedReadWhenItCannotWrite` guard it.
 - **Settings never undo each other, and reloads never overlap.** `set` holds one package-wide mutex
   from its read to the reload, so two `Setting`s that manage different keys of one property cannot
-  write back a stale value, and two reloads cannot overlap: Stalwart builds a reload from the
-  settings it reads when the reload starts, so a slow reload could install an older snapshot after a
-  newer one. The mutex is per process: leader election, on by default with the lease released on
-  stop, keeps one provider pod active, even during a rollout. It does not cover other writers, such
-  as the web administration.
+  write back a stale value, as long as they agree on its `@type` (another `@type` replaces the whole
+  value, the other `Setting`'s keys included; the README says so), and two reloads cannot overlap:
+  Stalwart builds a reload from the settings it reads when the reload starts, so a slow reload could
+  install an older snapshot after a newer one. The mutex is per process: leader election, on by
+  default with the lease released on stop, keeps one provider pod active, even during a rollout. It
+  does not cover other writers, such as the web administration.
   `TestConcurrentSettingsKeepEachOthersKeys` and `TestSettingsOfDifferentObjectsNeverOverlap` guard
   it; both fail without the lock.
 - **The annotation says a singleton is managed.** A `Setting` is never created, so with `[Observe]`
