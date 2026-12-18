@@ -77,8 +77,10 @@ func (s Settings) complete() (Settings, error) {
 	if s.HTTPClient == nil {
 		s.HTTPClient = NewHTTPClient()
 	}
+	// A ? or # always starts a query or fragment, even an empty one, which
+	// RawQuery and Fragment do not show, and /jmap would land in it.
 	u, err := url.Parse(s.ServerURL)
-	if s.ServerURL == "" || err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+	if s.ServerURL == "" || err != nil || u.Host == "" || u.User != nil || strings.ContainsAny(s.ServerURL, "?#") {
 		return s, errors.New("the Stalwart server URL must be an absolute URL without credentials, query or fragment")
 	}
 	return s, checkScheme(u.Scheme, s.AllowHTTP)

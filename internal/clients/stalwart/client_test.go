@@ -42,6 +42,12 @@ func TestCheckSettings(t *testing.T) {
 		{url: "https://user:pass@mail.example.com"},
 		{url: "https://mail.example.com?next=other"},
 		{url: "https://mail.example.com#fragment"},
+		// Empty delimiters leave RawQuery and Fragment empty, but would put
+		// /jmap in the query or fragment instead of the path.
+		{url: "https://mail.example.com?"},
+		{url: "https://mail.example.com#"},
+		{url: "https://mail.example.com/?"},
+		{url: "https://mail.example.com#/"},
 	} {
 		err := stalwart.CheckSettings(stalwart.Settings{ServerURL: tc.url, AllowHTTP: tc.allowHTTP})
 		if (err == nil) != tc.ok {
