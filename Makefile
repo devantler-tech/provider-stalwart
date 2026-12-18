@@ -115,7 +115,7 @@ server-url.check:
 run: go.build server-url.check
 	@$(INFO) Running Crossplane locally out-of-cluster . . .
 	@# To see other arguments that can be provided, run the command with --help instead
-	$(GO_OUT_DIR)/provider --debug --leader-election=false --server-url=$(SERVER_URL)
+	$(GO_OUT_DIR)/provider --debug --no-leader-election --server-url=$(SERVER_URL)
 
 dev: server-url.check $(KIND) $(KUBECTL)
 	@$(INFO) Creating kind cluster
@@ -124,7 +124,7 @@ dev: server-url.check $(KIND) $(KUBECTL)
 	@$(INFO) Installing Stalwart provider CRDs
 	@$(KUBECTL) apply -R -f package/crds
 	@$(INFO) Starting Stalwart provider controllers
-	@$(GO) run cmd/provider/main.go --debug --leader-election=false --server-url=$(SERVER_URL)
+	@$(GO) run cmd/provider/main.go --debug --no-leader-election --server-url=$(SERVER_URL)
 
 dev-clean: $(KIND) $(KUBECTL)
 	@$(INFO) Deleting kind cluster
