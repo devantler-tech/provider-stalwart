@@ -330,6 +330,12 @@ func TestNumbersKeepTheirDigits(t *testing.T) {
 		{"9007199254740993", "9007199254740992", false},
 		{"18446744073709551615", "18446744073709551614", false},
 		{"-1", "1", false},
+		{"9007199254740993e0", "9007199254740992", false},
+		{"9007199254740993e0", "9007199254740993", true},
+		{"9007199254740993.0", "9007199254740992.0", false},
+		{"1.50", "15e-1", true},
+		{"1e1000", "1e1000", true},
+		{"1e1000", "10e999", false},
 	} {
 		if got := equal(json.Number(tc.a), json.Number(tc.b)); got != tc.want {
 			t.Errorf("equal(%s, %s) = %t, want %t", tc.a, tc.b, got, tc.want)

@@ -111,10 +111,11 @@ defaults to off, so no informer brings other Secrets into its memory.
   and `TestSubsetAndMerge` guard it.
 - **Values are compared as the server stores them.** `desired` refuses a top-level name with `/`,
   which the server reads as a path the comparison cannot follow, before any request. Both sides
-  decode with `UseNumber`, and `equal` compares integers exactly and other numbers as `float64`, so a
-  plain integer within the signed 64-bit range neither matches a neighbour nor gets rounded when
-  `merge` writes it back. Kubernetes rounds larger integers and exponent forms before the provider
-  sees them. `TestRefusals` and `TestNumbersKeepTheirDigits` guard it.
+  decode with `UseNumber`, and `equal` compares every number exactly as a `big.Rat`, whatever its
+  spelling (`exactNumber` refuses an exponent of more than three digits), so a plain integer within
+  the signed 64-bit range neither matches a neighbour nor gets rounded when `merge` writes it back.
+  Kubernetes rounds larger integers and exponent forms before the provider sees them.
+  `TestRefusals` and `TestNumbersKeepTheirDigits` guard it.
 - **A write is reloaded, however late.** `set` marks `status.atProvider.reloadPending` and saves
   the mark through the Kubernetes API before it sends an update, and sends nothing when that save
   fails, so the mark survives a crash at any point. Only a successful `ReloadSettings` clears it.

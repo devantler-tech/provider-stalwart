@@ -12,9 +12,9 @@ import (
 	"encoding/json"
 	"io"
 	"maps"
+	"math/big"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 
@@ -393,23 +393,24 @@ func equal(a, b any) bool {
 	}
 }
 
+// sameNumber reports whether two JSON number spellings have the same value,
+// exactly: 9007199254740993e0 and 9007199254740992 differ, though no float64
+// can tell them apart.
 func sameNumber(a, b string) bool {
 	if a == b {
 		return true
 	}
-	if x, err := strconv.ParseInt(a, 10, 64); err == nil {
-		y, err := strconv.ParseInt(b, 10, 64)
-		if err == nil {
-			return x == y
-		}
+	x, okA := exactNumber(a)
+	y, okB := exactNumber(b)
+	return okA && okB && x.Cmp(y) == 0
+}
+
+// exactNumber parses a JSON number without rounding. It refuses an exponent
+// of more than three digits, which no number Kubernetes or the server sends
+// needs, so that no value can make it build a huge power of ten.
+func exactNumber(s string) (*big.Rat, bool) {
+	if i := strings.IndexAny(s, "eE"); i >= 0 && len(strings.TrimLeft(s[i+1:], "+-")) > 3 {
+		return nil, false
 	}
-	if x, err := strconv.ParseUint(a, 10, 64); err == nil {
-		y, err := strconv.ParseUint(b, 10, 64)
-		if err == nil {
-			return x == y
-		}
-	}
-	x, errA := strconv.ParseFloat(a, 64)
-	y, errB := strconv.ParseFloat(b, 64)
-	return errA == nil && errB == nil && x == y
+	return new(big.Rat).SetString(s)
 }
