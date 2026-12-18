@@ -307,6 +307,9 @@ func TestAnOwedReloadGoesBeforeARefusedUpdate(t *testing.T) {
 	if srv.Reloads != 1 || cr.Status.AtProvider.ReloadPending {
 		t.Errorf("owed reload: reloads %d, pending %t; want 1, false", srv.Reloads, cr.Status.AtProvider.ReloadPending)
 	}
+	if r, w := slices.Index(srv.Calls, "x:Action/set"), slices.Index(srv.Calls, "x:Http/set"); r < 0 || w < 0 || r > w {
+		t.Errorf("calls %v: want the owed reload before the refused update", srv.Calls)
+	}
 	if _, err := ext(c).Update(ctx, cr); err == nil {
 		t.Fatal("Update accepted a refused property")
 	}
@@ -395,5 +398,28 @@ func TestNothingIsWrittenWhenTheMarkCannotBeSaved(t *testing.T) {
 	_, err := NewExternal(c, fail).Update(context.Background(), cr)
 	if err == nil || slices.Contains(srv.Calls, "x:Http/set") || srv.Reloads != 0 || cr.Status.AtProvider.ReloadPending {
 		t.Errorf("Update = %v, calls %v, reloads %d, pending %t; want an error and nothing written", err, srv.Calls, srv.Reloads, cr.Status.AtProvider.ReloadPending)
+	}
+}
+
+// TestAnOwedReloadIsNotHeldUpByARefusedValue: Observe routes a pending reload
+// to Update before it checks the value, so the reload is sent even when the
+// new value is one the provider refuses.
+func TestAnOwedReloadIsNotHeldUpByARefusedValue(t *testing.T) {
+	srv, c := controllertest.Client(t)
+	ctx := context.Background()
+	cr := setting("Http", `{"rateLimitAnonymous/count": 50}`, true)
+	cr.Status.AtProvider.ReloadPending = true
+	obs, err := ext(c).Observe(ctx, cr)
+	if err != nil || !obs.ResourceExists || obs.ResourceUpToDate {
+		t.Fatalf("Observe = %+v, %v; want existing and out of date", obs, err)
+	}
+	if _, err := ext(c).Update(ctx, cr); err == nil {
+		t.Fatal("Update accepted a property name with a slash")
+	}
+	if srv.Reloads != 1 || slices.Contains(srv.Calls, "x:Http/set") || cr.Status.AtProvider.ReloadPending {
+		t.Errorf("calls %v, reloads %d, pending %t; want the owed reload and nothing written", srv.Calls, srv.Reloads, cr.Status.AtProvider.ReloadPending)
+	}
+	if _, err := ext(c).Observe(ctx, cr); err == nil {
+		t.Error("Observe accepted a property name with a slash once nothing was owed")
 	}
 }

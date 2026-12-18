@@ -81,11 +81,19 @@ and [`secret.yaml`](examples/providerconfig/secret.yaml).
 A namespaced `ProviderConfig` instead serves only the resources of its own namespace, from a Secret
 in that namespace; resources choose it with `providerConfigRef: {kind: ProviderConfig, name: …}`. See
 [`examples/providerconfig/providerconfig.yaml`](examples/providerconfig/providerconfig.yaml).
+Whoever can create a `ProviderConfig` and a `Setting` in a namespace can act with any Stalwart key
+stored in a Secret there, even without the right to read that Secret: grant those rights only to
+whoever may use those keys.
 
 ## Use
 
 The examples live in the namespace `mail`, the one the example `ClusterProviderConfig` allows. Start
 from [`setting.yaml`](examples/setting.yaml), which manages two properties of `Http`.
+Create the namespace first if it does not exist yet:
+
+```sh
+kubectl create namespace mail
+```
 
 ### Setting
 
@@ -137,6 +145,10 @@ Deleting a `Setting` changes nothing in Stalwart: the singleton keeps its last v
 singleton cannot be deleted. Its deletion never waits on the server, so it finishes even when the
 server, the provider config or the key is gone. To restore a default, set it explicitly before you
 delete the resource.
+
+The provider forgets a reload it still owes when its `Setting` is deleted. Delete a `Setting` only
+while `status.atProvider.reloadPending` is not `true`, or reload the server's settings yourself
+afterwards.
 
 ## Operate
 

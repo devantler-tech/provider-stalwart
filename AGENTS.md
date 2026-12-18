@@ -93,15 +93,16 @@ the managed reconciler does. `TestCheckSettings` and `TestNewRefusesHTTPUnlessAl
   `TestRefusals` and `TestNumbersKeepTheirDigits` guard it.
 - **A write is reloaded, however late.** `set` marks `status.atProvider.reloadPending` before it
   sends an update, and only a successful `ReloadSettings` clears it. While it is set, `Observe`
-  reports the `Setting` out of date (or missing, without an external name) and `set` reloads even
-  when nothing differs. That owed reload goes before any new update, so a refused update cannot hold
+  reports the `Setting` out of date (or missing, without an external name) without reading the
+  server or checking the value, so a value the provider refuses cannot keep `set` from running, and
+  `set` reloads even when nothing differs. That owed reload goes before any new update, so a refused update cannot hold
   it up, and a refusal (`SetError` or `MethodError`: the server stored nothing) clears the new mark;
   after any other failed update the server may have stored it, so the mark stays. `set` saves the
   mark to the status through the Kubernetes API before it sends the update, and sends nothing when
   that save fails, so the mark survives a crash at any point.
   `TestAFailedReloadStaysPendingUntilAReloadSucceeds`, `TestAPendingReloadIsNotUpToDate`,
-  `TestAnOwedReloadGoesBeforeARefusedUpdate`, `TestTheMarkIsSavedBeforeTheWrite` and
-  `TestNothingIsWrittenWhenTheMarkCannotBeSaved` guard it.
+  `TestAnOwedReloadGoesBeforeARefusedUpdate`, `TestAnOwedReloadIsNotHeldUpByARefusedValue`,
+  `TestTheMarkIsSavedBeforeTheWrite` and `TestNothingIsWrittenWhenTheMarkCannotBeSaved` guard it.
 - **Settings of one object never undo each other.** `set` holds a per-object mutex from its read to
   the reload, so two `Setting`s that manage different keys of one property cannot write back a stale
   value. It does not cover other writers, such as the web administration.

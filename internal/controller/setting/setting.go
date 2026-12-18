@@ -39,6 +39,7 @@ const (
 	errReload       = "updated the %s settings, but cannot reload the server's settings"
 	errReloadOwed   = "an earlier update of the %s settings is not reloaded yet, and the reload failed"
 	errSave         = "cannot save the pending reload of the %s settings, so nothing was written"
+	diffPending     = "a reload of the server's settings is pending"
 	errPath         = "spec.forProvider.value: a property name must not contain /: set a nested key inside its property's object"
 	errValue        = "spec.forProvider.value must be a JSON object of properties, without id"
 )
@@ -100,27 +101,31 @@ func (e *external) Observe(ctx context.Context, cr *v1alpha1.Setting) (managed.E
 	if err := reconciler.CheckExternalName(cr, p.Object, errExternalName); err != nil {
 		return managed.ExternalObservation{}, err
 	}
+	// A reload an earlier write owes goes to set at once, before the value is
+	// read or checked: a value the provider refuses cannot hold it up.
+	if cr.Status.AtProvider.ReloadPending {
+		cr.Status.AtProvider = v1alpha1.SettingObservation{ReloadPending: true}
+		if meta.GetExternalName(cr) == "" {
+			return managed.ExternalObservation{}, nil
+		}
+		cr.SetConditions(xpv2.Available())
+		return managed.ExternalObservation{ResourceExists: true, Diff: diffPending}, nil
+	}
 	want, live, err := e.read(ctx, cr)
 	if err != nil {
 		return managed.ExternalObservation{}, err
 	}
 	differs := differing(want, live)
-	pending := cr.Status.AtProvider.ReloadPending
-	cr.Status.AtProvider = v1alpha1.SettingObservation{Differs: differs, ReloadPending: pending}
+	cr.Status.AtProvider = v1alpha1.SettingObservation{Differs: differs}
 	if meta.GetExternalName(cr) == "" {
 		return managed.ExternalObservation{}, nil
 	}
 	cr.SetConditions(xpv2.Available())
-	obs := managed.ExternalObservation{ResourceExists: true, ResourceUpToDate: len(differs) == 0 && !pending}
-	var diff []string
+	obs := managed.ExternalObservation{ResourceExists: true, ResourceUpToDate: len(differs) == 0}
 	if len(differs) > 0 {
 		// Property names only: their values can be private.
-		diff = append(diff, "properties "+strings.Join(differs, ", "))
+		obs.Diff = "properties " + strings.Join(differs, ", ")
 	}
-	if pending {
-		diff = append(diff, "a reload of the server's settings is pending")
-	}
-	obs.Diff = strings.Join(diff, "; ")
 	return obs, nil
 }
 

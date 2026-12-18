@@ -141,7 +141,8 @@ func TestRedirectsAreRefused(t *testing.T) {
 func TestAnswersToOtherCallsAreRefused(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"methodResponses": []any{
-			[]any{"x:Other/get", map[string]any{"list": []any{}}, "c"},
+			// A valid answer in every way but its method.
+			[]any{"x:Other/get", map[string]any{"list": []any{map[string]any{"id": "singleton"}}}, "c"},
 		}})
 	}))
 	defer srv.Close()
