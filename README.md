@@ -148,7 +148,7 @@ property, between the provider's read and its write, can be lost.
 
 **Never put a secret in `value`.** It is stored in plain text in the resource. Stalwart takes a
 secret property as a reference instead, such as
-`{"@type": "EnvironmentVariable", "variable": "NAME"}` or a `File` reference, which the server
+`{"@type": "EnvironmentVariable", "variableName": "NAME"}` or a `File` reference, which the server
 resolves itself.
 
 Every server has every singleton, so nothing is created: `Create` sets the properties that differ

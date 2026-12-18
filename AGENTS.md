@@ -63,7 +63,9 @@ defaults to off, so no informer brings other Secrets into its memory.
   the response body; a method error keeps only its type, and a refused `set` only its type and the
   refused property names, because the server's description may quote a value.
   `TestErrorsNeverQuoteTheServer`, `TestObserveNamesDriftWithoutItsValues` and `TestRefusals` guard
-  it.
+  it. The template's `--enable-changelogs` option is left out on purpose: crossplane-runtime's
+  change logger sends the whole `Setting`, its values and the manifest annotation included, to a
+  sidecar.
 - **An object type can only name an object.** `object` matches `^[A-Z][A-Za-z0-9]{0,63}$` in the CRD
   and again in the client (`CheckObject`) before any request, because it becomes part of the method
   name `x:<Object>/get`. `TestObjectTypesCannotNameAnotherMethod` guards it.

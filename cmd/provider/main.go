@@ -6,15 +6,12 @@
 package main
 
 import (
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"time"
 
 	"github.com/alecthomas/kingpin/v2"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/client-go/tools/leaderelection/resourcelock"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -23,7 +20,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	"sigs.k8s.io/controller-runtime/pkg/metrics"
 
-	changelogsv1alpha1 "github.com/crossplane/crossplane-runtime/v2/apis/changelogs/proto/v1alpha1"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/controller"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/feature"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/gate"
@@ -40,7 +36,6 @@ import (
 	"github.com/devantler-tech/provider-stalwart/apis"
 	"github.com/devantler-tech/provider-stalwart/internal/clients/stalwart"
 	stalwartcontroller "github.com/devantler-tech/provider-stalwart/internal/controller"
-	"github.com/devantler-tech/provider-stalwart/internal/version"
 )
 
 func main() {
@@ -57,8 +52,6 @@ func main() {
 		maxReconcileRate = app.Flag("max-reconcile-rate", "The global maximum rate per second at which resources may checked for drift from the desired state.").Default("10").Int()
 
 		enableManagementPolicies = app.Flag("enable-management-policies", "Enable support for Management Policies.").Default("true").Envar("ENABLE_MANAGEMENT_POLICIES").Bool()
-		enableChangeLogs         = app.Flag("enable-changelogs", "Enable support for capturing change logs during reconciliation.").Default("false").Envar("ENABLE_CHANGE_LOGS").Bool()
-		changelogsSocketPath     = app.Flag("changelogs-socket-path", "Path for changelogs socket (if enabled)").Default("/var/run/changelogs/changelogs.sock").Envar("CHANGELOGS_SOCKET_PATH").String()
 
 		enableSecretCache = app.Flag("enable-secret-cache", "Cache Secret objects. Off by default: the provider then reads only the key Secrets its resources name, one direct API call per reconcile. When on, an informer caches every Secret the provider may list and watch, which keeps unrelated Secrets in its memory.").Default("false").Envar("ENABLE_SECRET_CACHE").Bool()
 
@@ -159,21 +152,6 @@ func main() {
 	if *enableManagementPolicies {
 		o.Features.Enable(feature.EnableBetaManagementPolicies)
 		log.Info("Beta feature enabled", "flag", feature.EnableBetaManagementPolicies)
-	}
-
-	if *enableChangeLogs {
-		o.Features.Enable(feature.EnableAlphaChangeLogs)
-		log.Info("Alpha feature enabled", "flag", feature.EnableAlphaChangeLogs)
-
-		conn, err := grpc.NewClient("unix://"+*changelogsSocketPath, grpc.WithTransportCredentials(insecure.NewCredentials()))
-		kingpin.FatalIfError(err, "failed to create change logs client connection at %s", *changelogsSocketPath)
-
-		clo := controller.ChangeLogOptions{
-			ChangeLogger: managed.NewGRPCChangeLogger(
-				changelogsv1alpha1.NewChangeLogServiceClient(conn),
-				managed.WithProviderVersion(fmt.Sprintf("provider-stalwart:%s", version.Version))),
-		}
-		o.ChangeLogOptions = &clo
 	}
 
 	kingpin.FatalIfError(customresourcesgate.Setup(mgr, o), "Cannot setup CRD gate controller")
