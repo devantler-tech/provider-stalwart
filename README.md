@@ -115,11 +115,12 @@ server to reload its settings (`ReloadSettings`), as Stalwart's documentation sa
 should end. Until a reload succeeds, `status.atProvider.reloadPending` is `true` and the `Setting` is
 not up to date, so the provider keeps trying to reload, even once the stored values match the spec.
 It saves that mark to the status before it writes, so not even a crash loses it. A reload still
-owed is sent after the `Setting`'s next change, so its own reload never serves a change you have
-since reverted in Git; it is sent at once when the server refuses that change or a value cannot be
-compared, so neither can hold it up. A refused change stores nothing, so it does not make the
-provider reload. The provider writes and reloads one `Setting` at a time, so two reloads never
-overlap.
+owed is sent after the `Setting`'s next change, so once a revert in Git is written, the `Setting`'s
+reload never serves the change you reverted. When the server refuses the change, or a value cannot
+be read or compared, the owed reload is sent at once, so neither can hold it up; that reload
+activates what the server stores, a change you have reverted included. A refused change stores
+nothing, so it does not make the provider reload. The provider writes and reloads one `Setting` at
+a time, so two reloads never overlap.
 
 A reload activates every setting the server stores, whoever sends it. While a `Setting` still owes
 a reload, a reload for another `Setting`, or one from the web administration, therefore also
@@ -183,10 +184,14 @@ quote a value.
 
 The server URL is a flag of the provider and the API key is in a Secret, so the two change
 separately. While only one of them has changed, the provider sends one server's key to the other,
-even just to observe. To move the provider to another server, first pause every `Setting` with the
-`crossplane.io/paused: "true"` annotation: a paused resource never reads its key or calls the
-server. Then change both the URL and the Secret, wait until the new provider pod runs, and remove
-the annotations.
+even just to observe. To move the provider to another server:
+
+1. Pause every `Setting` with the `crossplane.io/paused: "true"` annotation. A reconcile that starts
+   after that never reads the key or calls the server.
+2. Wait two minutes. A reconcile that started before the pause may still read the key, but it ends
+   within 90 seconds: a one-minute timeout plus 30 seconds of grace.
+3. Change both the URL and the Secret, and wait until the new provider pod runs.
+4. Remove the annotations.
 
 ## Contribute
 

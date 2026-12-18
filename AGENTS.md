@@ -78,8 +78,10 @@ defaults to off, so no informer brings other Secrets into its memory.
   Secret in the `ProviderConfig`'s.
 - **The URL and the key change separately.** `--server-url` is a flag and the key is a Secret, so a
   server move that changes one before the other sends one server's key to the other. The README's
-  Operate section says to pause every `Setting` (`crossplane.io/paused`) first: the managed
-  reconciler returns for a paused resource before `Connect`, which reads the key.
+  Operate section says to pause every `Setting` (`crossplane.io/paused`) and wait two minutes first:
+  the managed reconciler returns for a paused resource before `Connect`, which reads the key, and a
+  reconcile that started before the pause ends within its one-minute timeout plus 30 seconds of
+  grace (crossplane-runtime's defaults; this provider sets no timeout of its own).
 - **Delete changes nothing in Stalwart, and deletion never waits on it.** A singleton cannot be
   deleted. The `Setting` connector leaves `Deletes` false, so a resource being deleted gets a client
   that reports it gone without calling Stalwart, and the finalizer comes off even when the server or
@@ -108,7 +110,8 @@ defaults to off, so no informer brings other Secrets into its memory.
     Observe-only `Setting`, it reports the error.
   - `set` folds an owed reload into the reload after its write, so a change the spec has since
     withdrawn is never activated on its own. It sends the owed reload at once when the value cannot
-    be read or compared, or when the server refuses the update, so neither holds it up.
+    be read or compared, or when the server refuses the update, so neither holds it up; that
+    reload activates what the server stores, a withdrawn change included.
   - A reload activates every setting the server stores, so another `Setting`'s reload, or one from
     the web administration, still activates a change a `Setting` owes, even a withdrawn one, until
     that `Setting` is reconciled. The README says so; nothing coordinates pending marks across
