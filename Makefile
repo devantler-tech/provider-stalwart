@@ -4,6 +4,9 @@ PROJECT_NAME := provider-stalwart
 PROJECT_REPO := github.com/devantler-tech/$(PROJECT_NAME)
 
 PLATFORMS ?= linux_amd64 linux_arm64
+# A tool download that fails part-way must not leave a file that later runs
+# take for the installed tool: remove the target of any recipe that fails.
+.DELETE_ON_ERROR:
 -include build/makelib/common.mk
 
 # ====================================================================================

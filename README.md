@@ -186,9 +186,9 @@ after the deletion.
 ## Operate
 
 The provider polls each resource every 5 minutes by default (`--poll`). Observing a `Setting` costs
-one request, to read the singleton. A change costs three: it reads the singleton again right before
-writing, updates it, and reloads the settings; before the update and after the reload it also
-writes the `Setting`'s status to Kubernetes.
+one request, to read the singleton. A change costs three more, four in all: it reads the singleton
+again right before writing, updates it, and reloads the settings; before the update and after the
+reload it also writes the `Setting`'s status to Kubernetes.
 
 Leader election is on by default (`--leader-election`), so only one provider pod writes and reloads
 at a time, even while a rollout runs an old and a new pod side by side. A stopping pod gives up the
