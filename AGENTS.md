@@ -105,6 +105,10 @@ defaults to off, so no informer brings other Secrets into its memory.
   - `set` folds an owed reload into the reload after its write, so a change the spec has since
     withdrawn is never activated on its own. It sends the owed reload at once when the value cannot
     be read or compared, or when the server refuses the update, so neither holds it up.
+  - A reload activates every setting the server stores, so another `Setting`'s reload, or one from
+    the web administration, still activates a change a `Setting` owes, even a withdrawn one, until
+    that `Setting` is reconciled. The README says so; nothing coordinates pending marks across
+    `Setting`s.
   - A refusal (`SetError` or `MethodError`: the server stored nothing) clears the mark of the new
     update; after any other failed update the server may have stored it, so the mark stays.
   - The managed reconciler puts the stored status back after `Create`, so `set` saves a mark it
@@ -120,7 +124,9 @@ defaults to off, so no informer brings other Secrets into its memory.
   from its read to the reload, so two `Setting`s that manage different keys of one property cannot
   write back a stale value, and two reloads cannot overlap: Stalwart builds a reload from the
   settings it reads when the reload starts, so a slow reload could install an older snapshot after a
-  newer one. It does not cover other writers, such as the web administration.
+  newer one. The mutex is per process: leader election, on by default with the lease released on
+  stop, keeps one provider pod active, even during a rollout. It does not cover other writers, such
+  as the web administration.
   `TestConcurrentSettingsKeepEachOthersKeys` and `TestSettingsOfDifferentObjectsNeverOverlap` guard
   it; both fail without the lock.
 - **The annotation says a singleton is managed.** A `Setting` is never created, so with `[Observe]`

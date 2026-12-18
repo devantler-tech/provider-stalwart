@@ -115,7 +115,7 @@ server-url.check:
 run: go.build server-url.check
 	@$(INFO) Running Crossplane locally out-of-cluster . . .
 	@# To see other arguments that can be provided, run the command with --help instead
-	$(GO_OUT_DIR)/provider --debug --server-url=$(SERVER_URL)
+	$(GO_OUT_DIR)/provider --debug --leader-election=false --server-url=$(SERVER_URL)
 
 dev: server-url.check $(KIND) $(KUBECTL)
 	@$(INFO) Creating kind cluster
@@ -124,7 +124,7 @@ dev: server-url.check $(KIND) $(KUBECTL)
 	@$(INFO) Installing Stalwart provider CRDs
 	@$(KUBECTL) apply -R -f package/crds
 	@$(INFO) Starting Stalwart provider controllers
-	@$(GO) run cmd/provider/main.go --debug --server-url=$(SERVER_URL)
+	@$(GO) run cmd/provider/main.go --debug --leader-election=false --server-url=$(SERVER_URL)
 
 dev-clean: $(KIND) $(KUBECTL)
 	@$(INFO) Deleting kind cluster
@@ -154,6 +154,9 @@ local-deploy: build controlplane.up $(YQ)
 	@$(KUBECTL) wait $(PROVIDER_POD) --for=condition=Ready --timeout=10s
 	@restarts="$$($(KUBECTL) get $(PROVIDER_POD) -o jsonpath='{.items[*].status.containerStatuses[*].restartCount}')"; \
 		if [ -z "$$restarts" ] || echo "$$restarts" | grep -q '[1-9]'; then $(ERR) the provider restarted: "$$restarts"; false; fi
+	@holder="$$($(KUBECTL) -n crossplane-system get lease crossplane-leader-election-$(PROJECT_NAME) -o jsonpath='{.spec.holderIdentity}' 2>/dev/null)"; \
+		pod="$$($(KUBECTL) get $(PROVIDER_POD) -o jsonpath='{.items[0].metadata.name}')"; \
+		if [ -z "$$pod" ] || [ "$${holder%_*}" != "$$pod" ]; then $(ERR) the provider pod does not hold the leader lease: "$$holder"; false; fi
 	@$(OK) running locally built provider
 
 # Validate every example manifest against the generated CRDs. Needs kubectl and

@@ -115,10 +115,17 @@ server to reload its settings (`ReloadSettings`), as Stalwart's documentation sa
 should end. Until a reload succeeds, `status.atProvider.reloadPending` is `true` and the `Setting` is
 not up to date, so the provider keeps trying to reload, even once the stored values match the spec.
 It saves that mark to the status before it writes, so not even a crash loses it. A reload still
-owed is sent after the next change, so a change you have since reverted in Git is never served on
-its own; it is sent at once when the server refuses that change or a value cannot be compared, so
-neither can hold it up. A refused change stores nothing, so it does not make the provider reload.
-The provider writes and reloads one `Setting` at a time, so two reloads never overlap.
+owed is sent after the `Setting`'s next change, so its own reload never serves a change you have
+since reverted in Git; it is sent at once when the server refuses that change or a value cannot be
+compared, so neither can hold it up. A refused change stores nothing, so it does not make the
+provider reload. The provider writes and reloads one `Setting` at a time, so two reloads never
+overlap.
+
+A reload activates every setting the server stores, whoever sends it. While a `Setting` still owes
+a reload, a reload for another `Setting`, or one from the web administration, therefore also
+activates that `Setting`'s stored change, even one you have since reverted in Git, until that
+`Setting` is reconciled. To withdraw such a change at once, revert it and wait for its `Setting` to
+be up to date before you change another one.
 `status.atProvider.differs` lists the names of the properties that differ, never their values.
 
 Several `Setting`s may manage different properties of one object, or different keys of one
@@ -160,6 +167,10 @@ The provider polls each resource every 5 minutes by default (`--poll`). Observin
 one request, to read the singleton. A change costs three: it reads the singleton again right before
 writing, updates it, and reloads the settings; before the update and after the reload it also
 writes the `Setting`'s status to Kubernetes.
+
+Leader election is on by default (`--leader-election`), so only one provider pod writes and reloads
+at a time, even while a rollout runs an old and a new pod side by side. A stopping pod gives up the
+lease at once. Turn it off only to run the provider outside a cluster, as `make run` does.
 
 The provider reads a key Secret directly when it needs it and caches no Secrets, so no other Secret
 enters its memory; `--enable-secret-cache` turns on a cache of every Secret it may list. It logs no
