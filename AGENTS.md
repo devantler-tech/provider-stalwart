@@ -154,9 +154,11 @@ defaults to off, so no informer brings other Secrets into its memory.
   write back a stale value, as long as they agree on its `@type` (another `@type` replaces the whole
   value, the other `Setting`'s keys included; the README says so), and two reloads cannot overlap:
   Stalwart builds a reload from the settings it reads when the reload starts, so a slow reload could
-  install an older snapshot after a newer one. The mutex is per process: leader election, on by
-  default with the lease released on stop, keeps one provider pod active, even during a rollout. It
-  does not cover other writers, such as the web administration.
+  install an older snapshot after a newer one. The one gap is a reload the client abandons after its
+  30-second timeout while the server still runs it; Stalwart does not order reloads, so the README
+  says to reload by hand after a reported reload failure. The mutex is per process: leader
+  election, on by default with the lease released on stop, keeps one provider pod active, even
+  during a rollout. It does not cover other writers, such as the web administration.
   `TestConcurrentSettingsKeepEachOthersKeys` and `TestSettingsOfDifferentObjectsNeverOverlap` guard
   it; both fail without the lock.
 - **The annotation says a singleton is managed.** A `Setting` is never created, so with `[Observe]`
@@ -184,6 +186,7 @@ is mirrored by `stalwarttest`:
 
 ```sh
 make submodules          # an ordinary clone lacks the build submodule that every make target needs
+test -z "$(git status --porcelain)"  # start clean: commit your work first
 make generate            # go generate ./apis/... + go mod tidy; never hand-edit generated output
 test -z "$(git status --porcelain)"  # no drift or untracked files, as CI's check-diff
 go build ./...           # compiles

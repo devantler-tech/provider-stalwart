@@ -132,7 +132,11 @@ reload never serves the change you reverted. When the server refuses the change,
 be read or compared, the owed reload is sent at once, so neither can hold it up; that reload
 activates what the server stores, a change you have reverted included. A refused change stores
 nothing, so it does not make the provider reload. The provider writes and reloads one `Setting` at
-a time, so two reloads never overlap.
+a time, so two of its reloads overlap only when one times out: the client gives up after 30
+seconds, but the server may still be running that reload. Stalwart does not order reloads (each
+reads the stored settings, then activates what it built), so if that reload finishes after the
+provider's next one, its older settings stay active with no mark left. When a `Setting` reports
+that the server's settings cannot be reloaded, reload them yourself once the server has settled.
 
 A reload activates every setting the server stores, whoever sends it. While a `Setting` still owes
 a reload, a reload for another `Setting`, or one from the web administration, therefore also

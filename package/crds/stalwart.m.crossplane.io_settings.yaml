@@ -172,7 +172,10 @@ spec:
                       ReloadPending is true from the moment the provider writes to the
                       object until a reload of the server's settings succeeds: until then
                       the server may still serve its old settings. While it is true, the
-                      Setting is not up to date and the provider reloads again.
+                      Setting is not up to date, and the provider reloads again as long as
+                      the management policies let it write: Update, or for a Setting
+                      without an external name also Create. An Observe-only Setting keeps
+                      the mark but never reloads.
                     type: boolean
                 type: object
               conditions:

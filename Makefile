@@ -55,6 +55,11 @@ CROSSPLANE_CLI_VERSION ?= v2.3.4
 # Setup Images
 
 IMAGES = $(PROJECT_NAME)
+# imagelight.mk runs mktemp -d while make reads it, unless IMAGE_TEMP_DIR is
+# already set, so every make invocation left an empty directory behind. Here it
+# is made only when a recipe first uses it. The image's own Makefile still makes
+# one for each image build and removes it with img.done.
+IMAGE_TEMP_DIR = $(eval IMAGE_TEMP_DIR := $$(shell mktemp -d))$(IMAGE_TEMP_DIR)
 -include build/makelib/imagelight.mk
 
 # ====================================================================================
