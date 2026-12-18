@@ -36,8 +36,7 @@ const (
 	errGet          = "cannot get the %s settings"
 	errLive         = "the server sent a %s setting that is not JSON"
 	errUpdate       = "cannot update the %s settings"
-	errReload       = "updated the %s settings, but cannot reload the server's settings"
-	errReloadOwed   = "an earlier update of the %s settings is not reloaded yet, and the reload failed"
+	errReload       = "the %s settings are stored, but the server's settings cannot be reloaded"
 	errSave         = "cannot save the pending reload of the %s settings, so nothing was written"
 	diffPending     = "a reload of the server's settings is pending"
 	errPath         = "spec.forProvider.value: a property name must not contain /: set a nested key inside its property's object"
@@ -102,8 +101,8 @@ func (e *external) Observe(ctx context.Context, cr *v1alpha1.Setting) (managed.E
 		return managed.ExternalObservation{}, err
 	}
 	// While a reload is owed and the policies let set send it, a value that
-	// cannot be read or compared does not stop the observation: set sends
-	// the reload before anything else. Without them, the error is reported.
+	// cannot be read or compared does not stop the observation: set then
+	// sends the reload at once. Without them, the error is reported.
 	pending := cr.Status.AtProvider.ReloadPending
 	want, live, err := e.read(ctx, cr)
 	if err != nil && (!pending || !mayWrite(cr)) {
@@ -185,17 +184,12 @@ func (e *external) Delete(context.Context, *v1alpha1.Setting) (managed.ExternalD
 
 func (e *external) Disconnect(context.Context) error { return nil }
 
-// locks holds one mutex per object type. set holds its object's from the
-// read to the reload, so that two Settings that manage different keys of one
-// property cannot write back a value the other has just changed.
-var locks sync.Map
-
-func lock(object string) func() {
-	m, _ := locks.LoadOrStore(object, &sync.Mutex{})
-	mu, _ := m.(*sync.Mutex)
-	mu.Lock()
-	return mu.Unlock
-}
+// writes serializes every write and reload of every Setting. Two Settings that
+// manage different keys of one property cannot write back a value the other
+// has just changed, and reloads never overlap: Stalwart builds a reload from
+// the settings it reads when the reload starts, so a slow reload could
+// otherwise install an older snapshot after a newer one.
+var writes sync.Mutex
 
 // set sends the properties that differ, then reloads the server's settings,
 // which the server needs before it serves them. It reads the object again
@@ -204,47 +198,53 @@ func lock(object string) func() {
 // is sent, and only a successful reload clears the mark: a write the server
 // stored but never reloaded, even because the provider crashed, is reloaded
 // later.
-// A reload an earlier write still owes goes first, so that a new write the
-// server refuses cannot hold it up. A refusal stored nothing, so it leaves
-// no reload owed; after any other failed write the server may have stored it.
+//
+// A reload an earlier write still owes is folded into the reload after the
+// new write, so a change the spec has since withdrawn is never activated on
+// its own. It is sent anyway when the value cannot be read or compared, or
+// when the server refuses the new write: a refusal stored nothing, so it
+// leaves only the earlier reload owed; after any other failed write the
+// server may have stored it, so the mark stays.
 //
 // The managed reconciler puts the stored status back after Create, so set
 // saves a mark it cleared itself; otherwise the next reconcile would reload
 // again. Should that save fail, the cost is that one extra reload.
 func (e *external) set(ctx context.Context, cr *v1alpha1.Setting) error {
 	p := cr.Spec.ForProvider
-	defer lock(p.Object)()
+	writes.Lock()
+	defer writes.Unlock()
 	stored := cr.Status.AtProvider.ReloadPending
 	defer func() {
 		if stored && !cr.Status.AtProvider.ReloadPending {
 			_ = e.save(ctx, cr)
 		}
 	}()
-	if err := e.reloadOwed(ctx, cr); err != nil {
-		return err
-	}
 	want, live, err := e.read(ctx, cr)
 	if err != nil {
-		return err
+		return errors.Join(err, e.reload(ctx, cr))
 	}
 	if differs := differing(want, live); len(differs) > 0 {
 		update := make(map[string]any, len(differs))
 		for _, k := range differs {
 			update[k] = merge(want[k], live[k])
 		}
+		owed := cr.Status.AtProvider.ReloadPending
 		cr.Status.AtProvider.ReloadPending = true
 		if err := e.save(ctx, cr); err != nil {
-			cr.Status.AtProvider.ReloadPending = false
+			cr.Status.AtProvider.ReloadPending = owed
 			return errors.Wrapf(err, errSave, p.Object)
 		}
 		stored = true
 		if err := e.client.UpdateSingleton(ctx, p.Object, update); err != nil {
-			cr.Status.AtProvider.ReloadPending = !refused(err)
-			return errors.Wrapf(err, errUpdate, p.Object)
+			if !refused(err) {
+				return errors.Wrapf(err, errUpdate, p.Object)
+			}
+			cr.Status.AtProvider.ReloadPending = owed
+			return errors.Join(errors.Wrapf(err, errUpdate, p.Object), e.reload(ctx, cr))
 		}
-		if err := e.client.ReloadSettings(ctx); err != nil {
-			return errors.Wrapf(err, errReload, p.Object)
-		}
+	}
+	if err := e.reload(ctx, cr); err != nil {
+		return err
 	}
 	cr.Status.AtProvider = v1alpha1.SettingObservation{}
 	return nil
@@ -262,13 +262,13 @@ func mayWrite(cr *v1alpha1.Setting) bool {
 	return len(p) == 0 || slices.Contains(p, xpv2.ManagementActionAll) || slices.Contains(p, needs)
 }
 
-// reloadOwed sends the reload an earlier write still owes, if any.
-func (e *external) reloadOwed(ctx context.Context, cr *v1alpha1.Setting) error {
+// reload sends the reload the mark says is owed, if any, and clears the mark.
+func (e *external) reload(ctx context.Context, cr *v1alpha1.Setting) error {
 	if !cr.Status.AtProvider.ReloadPending {
 		return nil
 	}
 	if err := e.client.ReloadSettings(ctx); err != nil {
-		return errors.Wrapf(err, errReloadOwed, cr.Spec.ForProvider.Object)
+		return errors.Wrapf(err, errReload, cr.Spec.ForProvider.Object)
 	}
 	cr.Status.AtProvider.ReloadPending = false
 	return nil

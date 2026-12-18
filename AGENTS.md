@@ -101,22 +101,28 @@ defaults to off, so no informer brings other Secrets into its memory.
     `Setting` out of date (or missing, without an external name). When the management policies allow
     the method that sends the reload (`Update` for a `Setting` with an external name, `Create` for
     one without), a value it cannot read or compare does not stop it; otherwise, as for an
-    Observe-only `Setting`, it reports the error. `set` then sends the owed reload before anything else, so neither a
-    refused value nor a refused update holds it up.
+    Observe-only `Setting`, it reports the error.
+  - `set` folds an owed reload into the reload after its write, so a change the spec has since
+    withdrawn is never activated on its own. It sends the owed reload at once when the value cannot
+    be read or compared, or when the server refuses the update, so neither holds it up.
   - A refusal (`SetError` or `MethodError`: the server stored nothing) clears the mark of the new
     update; after any other failed update the server may have stored it, so the mark stays.
   - The managed reconciler puts the stored status back after `Create`, so `set` saves a mark it
     cleared itself; a failed save only costs one more reload.
 
   `TestAFailedReloadStaysPendingUntilAReloadSucceeds`, `TestAPendingReloadIsNotUpToDate`,
-  `TestAPendingReloadStillShowsDrift`, `TestAnOwedReloadGoesBeforeARefusedUpdate`,
-  `TestAnOwedReloadIsNotHeldUpByARefusedValue`, `TestTheMarkIsSavedBeforeTheWrite`,
+  `TestAPendingReloadStillShowsDrift`, `TestARefusedUpdateDoesNotHoldUpAnOwedReload`,
+  `TestAnOwedReloadIsNotHeldUpByARefusedValue`, `TestARevertIsNeverActivatedOnItsOwn`,
+  `TestTheMarkIsSavedBeforeTheWrite`,
   `TestNothingIsWrittenWhenTheMarkCannotBeSaved`, `TestACreateSavesTheMarkItClears` and
   `TestAPendingReloadReportsAFailedReadWhenItCannotWrite` guard it.
-- **Settings of one object never undo each other.** `set` holds a per-object mutex from its read to
-  the reload, so two `Setting`s that manage different keys of one property cannot write back a stale
-  value. It does not cover other writers, such as the web administration.
-  `TestConcurrentSettingsKeepEachOthersKeys` guards it; it fails without the lock.
+- **Settings never undo each other, and reloads never overlap.** `set` holds one package-wide mutex
+  from its read to the reload, so two `Setting`s that manage different keys of one property cannot
+  write back a stale value, and two reloads cannot overlap: Stalwart builds a reload from the
+  settings it reads when the reload starts, so a slow reload could install an older snapshot after a
+  newer one. It does not cover other writers, such as the web administration.
+  `TestConcurrentSettingsKeepEachOthersKeys` and `TestSettingsOfDifferentObjectsNeverOverlap` guard
+  it; both fail without the lock.
 - **The annotation says a singleton is managed.** A `Setting` is never created, so with `[Observe]`
   and no external name, `Observe` reads the live values but reports that the object does not exist;
   an external name other than the object type is an error. `TestObserveBeforeCreateReportsTheObjectMissing`

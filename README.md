@@ -114,9 +114,11 @@ one is merged onto it, so the keys the spec leaves out keep their live values; a
 server to reload its settings (`ReloadSettings`), as Stalwart's documentation says an apply
 should end. Until a reload succeeds, `status.atProvider.reloadPending` is `true` and the `Setting` is
 not up to date, so the provider keeps trying to reload, even once the stored values match the spec.
-It saves that mark to the status before it writes, so not even a crash loses it, and it sends the
-reload before any new change, so a change the server refuses cannot hold it up. A refused change
-stores nothing, so it does not make the provider reload.
+It saves that mark to the status before it writes, so not even a crash loses it. A reload still
+owed is sent after the next change, so a change you have since reverted in Git is never served on
+its own; it is sent at once when the server refuses that change or a value cannot be compared, so
+neither can hold it up. A refused change stores nothing, so it does not make the provider reload.
+The provider writes and reloads one `Setting` at a time, so two reloads never overlap.
 `status.atProvider.differs` lists the names of the properties that differ, never their values.
 
 Several `Setting`s may manage different properties of one object, or different keys of one

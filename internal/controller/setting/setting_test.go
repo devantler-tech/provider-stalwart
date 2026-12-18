@@ -293,10 +293,10 @@ func newClient(t *testing.T, srv *stalwarttest.Server) *stalwart.Client {
 	return c
 }
 
-// TestAnOwedReloadGoesBeforeARefusedUpdate: a refused write stores nothing,
+// TestARefusedUpdateDoesNotHoldUpAnOwedReload: a refused write stores nothing,
 // so it must neither hold up a reload an earlier write owes nor leave a new
 // one owed.
-func TestAnOwedReloadGoesBeforeARefusedUpdate(t *testing.T) {
+func TestARefusedUpdateDoesNotHoldUpAnOwedReload(t *testing.T) {
 	srv, c := controllertest.Client(t)
 	ctx := context.Background()
 	srv.Refuse = []string{cors}
@@ -308,8 +308,8 @@ func TestAnOwedReloadGoesBeforeARefusedUpdate(t *testing.T) {
 	if srv.Reloads != 1 || cr.Status.AtProvider.ReloadPending {
 		t.Errorf("owed reload: reloads %d, pending %t; want 1, false", srv.Reloads, cr.Status.AtProvider.ReloadPending)
 	}
-	if r, w := slices.Index(srv.Calls, "x:Action/set"), slices.Index(srv.Calls, "x:Http/set"); r < 0 || w < 0 || r > w {
-		t.Errorf("calls %v: want the owed reload before the refused update", srv.Calls)
+	if want := []string{"x:Http/get", "x:Http/set", "x:Action/set"}; !slices.Equal(srv.Calls, want) {
+		t.Errorf("calls %v, want %v: the owed reload after the refused update", srv.Calls, want)
 	}
 	if _, err := ext(c).Update(ctx, cr); err == nil {
 		t.Fatal("Update accepted a refused property")
@@ -509,5 +509,70 @@ func TestAPendingReloadReportsAFailedReadWhenItCannotWrite(t *testing.T) {
 				t.Errorf("reloads %d; Observe never reloads", srv.Reloads)
 			}
 		})
+	}
+}
+
+// TestARevertIsNeverActivatedOnItsOwn: when the spec withdraws a change that
+// is stored but not yet reloaded, set writes the spec's values first and then
+// reloads once, so the withdrawn change never serves on its own.
+func TestARevertIsNeverActivatedOnItsOwn(t *testing.T) {
+	srv, c := controllertest.Client(t)
+	srv.Singletons["Http"][cors] = true // stored, never reloaded
+	cr := setting("Http", `{"usePermissiveCors": false}`, true)
+	cr.Status.AtProvider.ReloadPending = true
+	if _, err := ext(c).Update(context.Background(), cr); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	if want := []string{"x:Http/get", "x:Http/set", "x:Action/set"}; !slices.Equal(srv.Calls, want) || cr.Status.AtProvider.ReloadPending {
+		t.Errorf("calls %v, pending %t; want %v: one reload, after the write", srv.Calls, cr.Status.AtProvider.ReloadPending, want)
+	}
+}
+
+// TestSettingsOfDifferentObjectsNeverOverlap: Stalwart builds a reload from
+// the settings it reads when the reload starts, so two Settings must not
+// interleave even when they manage different objects. The first read waits
+// for a second one, which only an overlap can send.
+func TestSettingsOfDifferentObjectsNeverOverlap(t *testing.T) {
+	srv, _ := controllertest.Client(t)
+	srv.Singletons["Authentication"] = map[string]any{"maxFailedAttempts": float64(3)}
+	second := make(chan struct{})
+	var gets atomic.Int32
+	srv.BeforeGetAnswer = func() {
+		if gets.Add(1) == 1 {
+			select {
+			case <-second:
+			case <-time.After(300 * time.Millisecond):
+			}
+			return
+		}
+		select {
+		case <-second:
+		default:
+			close(second)
+		}
+	}
+	a := setting("Http", `{"usePermissiveCors": true}`, true)
+	b := setting("Authentication", `{"maxFailedAttempts": 5}`, true)
+	var wg sync.WaitGroup
+	for _, cr := range []*v1alpha1.Setting{a, b} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := ext(newClient(t, srv)).Update(context.Background(), cr); err != nil {
+				t.Errorf("Update %s: %v", cr.Spec.ForProvider.Object, err)
+			}
+		}()
+	}
+	wg.Wait()
+	srv.Lock()
+	defer srv.Unlock()
+	if len(srv.Calls) != 6 {
+		t.Fatalf("calls %v, want two reads, writes and reloads", srv.Calls)
+	}
+	for i := 0; i < 6; i += 3 {
+		object := strings.TrimSuffix(srv.Calls[i], "/get")
+		if want := []string{object + "/get", object + "/set", "x:Action/set"}; !slices.Equal(srv.Calls[i:i+3], want) {
+			t.Errorf("calls %v: the Settings interleaved", srv.Calls)
+		}
 	}
 }
