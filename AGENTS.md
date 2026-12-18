@@ -80,7 +80,9 @@ defaults to off, so no informer brings other Secrets into its memory.
   server move that changes one before the other sends one server's key to the other. The README's
   Operate section says to stop the provider (`replicas: 0` in its `DeploymentRuntimeConfig`) while
   both change: Crossplane only defaults the replica count when the runtime config leaves it unset,
-  and with no pod nothing reads the key. Pausing the `Setting`s is no barrier: a fixed wait does not
+  and with no pod nothing reads the key. It waits until the Deployment, named after the current
+  revision, shows `spec.replicas` 0 with its generation observed and no pod is left: an empty pod
+  list alone can be momentary. Pausing the `Setting`s is no barrier: a fixed wait does not
   bound when the provider sees the annotation, and an old `ReconcilePaused` condition can outlive an
   unpause.
 - **Delete changes nothing in Stalwart, and deletion never waits on it.** A singleton cannot be
@@ -114,6 +116,7 @@ defaults to off, so no informer brings other Secrets into its memory.
     `observedGeneration` equals `metadata.generation` (the managed reconciler stamps it on every
     condition it marks, and never runs two reconciles of one object at once), and only then check
     `reloadPending`.
+    Deleting a `Setting` takes the same steps first, since the provider forgets a mark on delete.
   - `set` folds an owed reload into the reload after its write, so a change the spec has since
     withdrawn is never activated on its own. It sends the owed reload at once when the value cannot
     be read or compared, or when the server refuses the update, so neither holds it up; that

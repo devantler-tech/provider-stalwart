@@ -167,9 +167,11 @@ singleton cannot be deleted. Its deletion never waits on the server, so it finis
 server, the provider config or the key is gone. To restore a default, set it explicitly before you
 delete the resource.
 
-The provider forgets a reload it still owes when its `Setting` is deleted. Delete a `Setting` only
-while `status.atProvider.reloadPending` is not `true`, or reload the server's settings yourself
-afterwards.
+The provider forgets a reload it still owes when its `Setting` is deleted. Before you delete a
+`Setting`, take its write access away as described above: make it Observe-only, wait until the
+`Synced` condition's `observedGeneration` equals its `metadata.generation`, and then check that
+`status.atProvider.reloadPending` is not `true`. Otherwise, reload the server's settings yourself
+after the deletion.
 
 ## Operate
 
@@ -192,13 +194,21 @@ The server URL is a flag of the provider and the API key is in a Secret, so the 
 separately. While only one of them has changed, the provider sends one server's key to the other,
 even just to observe. To move the provider to another server, stop it while both change:
 
-1. Set `replicas: 0` in the `deploymentTemplate` of the provider's `DeploymentRuntimeConfig`,
-   and wait until none of its pods is left. Crossplane keeps a replica count the runtime config
-   sets, so no pod starts again, and without a pod nothing reads the key:
+1. Set `replicas: 0` in the `deploymentTemplate` of the provider's `DeploymentRuntimeConfig`.
+   Crossplane keeps a replica count the runtime config sets, so no pod starts again, and without a
+   pod nothing reads the key. Wait until Crossplane has applied it and no pod is left. The
+   provider's Deployment, in Crossplane's namespace, is named after the provider's current revision:
 
    ```sh
+   rev=$(kubectl get providers.pkg.crossplane.io <the Provider's name> \
+     -o jsonpath='{.status.currentRevision}')
+   kubectl -n crossplane-system get deployment "$rev" -o custom-columns=\
+'WANT:.spec.replicas,GEN:.metadata.generation,SEEN:.status.observedGeneration,PODS:.status.replicas'
    kubectl get pods -A -l pkg.crossplane.io/provider=<the Provider's name>
    ```
+
+   Wait until `WANT` is `0`, `SEEN` equals `GEN`, `PODS` is `<none>`, and the last command
+   lists no pod.
 
 2. Change both the URL and the Secret.
 3. Set the replicas back to `1`.
