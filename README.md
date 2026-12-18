@@ -81,9 +81,12 @@ and [`secret.yaml`](examples/providerconfig/secret.yaml).
 A namespaced `ProviderConfig` instead serves only the resources of its own namespace, from a Secret
 in that namespace; resources choose it with `providerConfigRef: {kind: ProviderConfig, name: …}`. See
 [`examples/providerconfig/providerconfig.yaml`](examples/providerconfig/providerconfig.yaml).
-Whoever can create a `ProviderConfig` and a `Setting` in a namespace can act with any Stalwart key
-stored in a Secret there, even without the right to read that Secret: grant those rights only to
-whoever may use those keys.
+The provider sends the value a config names to the server as its bearer token, even just to
+observe, and whatever that value is. Whoever can create a `ProviderConfig` and a `Setting` in a
+namespace can make it send any Secret value there, even without the right to read that Secret, and
+act with it when it is a Stalwart key. Grant those rights only to whoever may use every Secret in
+that namespace. A `ClusterProviderConfig` can name a Secret in any namespace the provider may
+read, so let only cluster admins write `ClusterProviderConfig`s.
 
 ## Use
 
@@ -217,16 +220,31 @@ all change:
    Wait until `WANT` is `0`, `SEEN` equals `GEN`, `PODS` is `<none>`, and the last command
    lists no pod.
 
-2. Change the URL, and the key in every Secret that a config names. Delete a config that has no
-   key for the new server, together with the `Setting`s that use it. These commands list the
-   configs:
+2. Make sure the old server owes no reload. A mark does not say which server it is owed by, so
+   after the move the provider would reload only the new one. With no pod left, nothing changes
+   the marks, so this list is final:
+
+   ```sh
+   cols=NAMESPACE:.metadata.namespace,NAME:.metadata.name
+   kubectl get settings.stalwart.m.crossplane.io -A \
+     -o custom-columns="$cols,PENDING:.status.atProvider.reloadPending"
+   ```
+
+   If any `Setting` shows `true`, its change is stored on the old server but not active yet:
+   reload the old server's settings yourself before you go on.
+
+3. Change the URL, and the key in every Secret that a config names. Delete a config that has no
+   key for the new server, together with the `Setting`s that use it, with
+   `kubectl delete --wait=false`: the stopped provider cannot remove their finalizers yet, so a
+   delete that waits never returns. These commands list the configs:
 
    ```sh
    kubectl get clusterproviderconfigs.stalwart.m.crossplane.io
    kubectl get providerconfigs.stalwart.m.crossplane.io -A
    ```
 
-3. Set the replicas back to `1`.
+4. Set the replicas back to `1`, then check that the configs and `Setting`s you deleted are gone.
+   Deleting a `Setting` never calls the server.
 
 ## Contribute
 

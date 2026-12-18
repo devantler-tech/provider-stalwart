@@ -77,7 +77,10 @@ defaults to off, so no informer brings other Secrets into its memory.
   (`internal/controller/reconciler/reconciler.go`) checks the allow-list before tracking usage,
   reading the Secret or calling Stalwart. `TestNewClient` and `TestConnectRefusesBeforeAnyCall`
   guard it. A `ProviderConfig` is only looked up in the managed resource's own namespace, and its
-  Secret in the `ProviderConfig`'s.
+  Secret in the `ProviderConfig`'s. The provider sends whatever value a config names as the bearer
+  token, so a config writer chooses which Secret value reaches the server; the README says to grant
+  `ProviderConfig` writes only to whoever may use every Secret in the namespace, and
+  `ClusterProviderConfig` writes only to cluster admins.
 - **The URL and the keys change separately.** `--server-url` is one flag for every config, and each
   key is in the Secret a `ProviderConfig` or `ClusterProviderConfig` names, so a server move that
   changes the URL before every key, or a key before the URL, sends one server's key to the other.
@@ -89,7 +92,9 @@ defaults to off, so no informer brings other Secrets into its memory.
   revision, shows `spec.replicas` 0 with its generation observed and no pod is left: an empty pod
   list alone can be momentary. Pausing the `Setting`s is no barrier: a fixed wait does not
   bound when the provider sees the annotation, and an old `ReconcilePaused` condition can outlive an
-  unpause.
+  unpause. While it is stopped, the README has the operator reload the old server for any
+  `Setting` still marked (a mark does not say which server it is owed by), and delete configs and
+  `Setting`s with `--wait=false`, since only the running provider removes their finalizers.
 - **Delete changes nothing in Stalwart, and deletion never waits on it.** A singleton cannot be
   deleted. The `Setting` connector leaves `Deletes` false, so a resource being deleted gets a client
   that reports it gone without calling Stalwart, and the finalizer comes off even when the server or
