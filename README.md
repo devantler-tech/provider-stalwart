@@ -115,8 +115,11 @@ server to reload its settings (`ReloadSettings`), as Stalwart's documentation sa
 should end. Until a reload succeeds, `status.atProvider.reloadPending` is `true` and the `Setting` is
 not up to date, so the provider keeps trying to reload, even once the stored values match the spec,
 as long as the management policies let it write (`Update`, or `Create` for a `Setting` without an
-external name). An Observe-only `Setting` never sends a reload, so wait until `reloadPending` is no
-longer `true` before you take write access away from a `Setting`.
+external name). An Observe-only `Setting` never sends a reload. To take write access away, change
+the policies first, wait until the `Synced` condition's `observedGeneration` equals the `Setting`'s
+`metadata.generation`, and only then check `reloadPending`. The provider never reconciles one
+`Setting` twice at once, so by then no reconcile that could still write is running. If it is
+`true`, give write access back until it clears.
 It saves that mark to the status before it writes, so not even a crash loses it. A reload still
 owed is sent after the `Setting`'s next change, so once a revert in Git is written, the `Setting`'s
 reload never serves the change you reverted. When the server refuses the change, or a value cannot
@@ -187,21 +190,18 @@ quote a value.
 
 The server URL is a flag of the provider and the API key is in a Secret, so the two change
 separately. While only one of them has changed, the provider sends one server's key to the other,
-even just to observe. To move the provider to another server:
+even just to observe. To move the provider to another server, stop it while both change:
 
-1. Pause every `Setting` with the `crossplane.io/paused: "true"` annotation.
-2. Wait until the provider has seen every pause, which it shows with the `ReconcilePaused` reason
-   on the `Synced` condition. The provider never reconciles one `Setting` twice at once, so by then
-   no earlier reconcile of it is still running, and every later one stops before it reads the key
-   or calls the server:
+1. Set `replicas: 0` in the `deploymentTemplate` of the provider's `DeploymentRuntimeConfig`,
+   and wait until none of its pods is left. Crossplane keeps a replica count the runtime config
+   sets, so no pod starts again, and without a pod nothing reads the key:
 
    ```sh
-   kubectl wait settings.stalwart.m.crossplane.io --all -A --timeout=10m \
-     --for=jsonpath='{.status.conditions[?(@.type=="Synced")].reason}=ReconcilePaused'
+   kubectl get pods -A -l pkg.crossplane.io/provider=<the Provider's name>
    ```
 
-3. Change both the URL and the Secret, and wait until the new provider pod runs.
-4. Remove the annotations.
+2. Change both the URL and the Secret.
+3. Set the replicas back to `1`.
 
 ## Contribute
 

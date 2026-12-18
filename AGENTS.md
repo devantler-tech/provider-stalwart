@@ -78,11 +78,11 @@ defaults to off, so no informer brings other Secrets into its memory.
   Secret in the `ProviderConfig`'s.
 - **The URL and the key change separately.** `--server-url` is a flag and the key is a Secret, so a
   server move that changes one before the other sends one server's key to the other. The README's
-  Operate section says to pause every `Setting` (`crossplane.io/paused`) and wait until each shows
-  the `ReconcilePaused` reason first. The managed reconciler returns for a paused resource before
-  `Connect`, which reads the key, and the workqueue never processes one object twice at once, so
-  once a `Setting` shows it, no earlier reconcile of it is still running. Waiting a fixed time does
-  not do: the provider may see the annotation late.
+  Operate section says to stop the provider (`replicas: 0` in its `DeploymentRuntimeConfig`) while
+  both change: Crossplane only defaults the replica count when the runtime config leaves it unset,
+  and with no pod nothing reads the key. Pausing the `Setting`s is no barrier: a fixed wait does not
+  bound when the provider sees the annotation, and an old `ReconcilePaused` condition can outlive an
+  unpause.
 - **Delete changes nothing in Stalwart, and deletion never waits on it.** A singleton cannot be
   deleted. The `Setting` connector leaves `Deletes` false, so a resource being deleted gets a client
   that reports it gone without calling Stalwart, and the finalizer comes off even when the server or
@@ -110,7 +110,10 @@ defaults to off, so no informer brings other Secrets into its memory.
     one without), a value it cannot read or compare does not stop it; otherwise, as for an
     Observe-only `Setting`, it reports the error.
   - An Observe-only `Setting` never sends a reload it owes, by design: Observe stays read-only. The
-    README says to wait until `reloadPending` clears before taking write access away.
+    README says to change the policies first, wait until the `Synced` condition's
+    `observedGeneration` equals `metadata.generation` (the managed reconciler stamps it on every
+    condition it marks, and never runs two reconciles of one object at once), and only then check
+    `reloadPending`.
   - `set` folds an owed reload into the reload after its write, so a change the spec has since
     withdrawn is never activated on its own. It sends the owed reload at once when the value cannot
     be read or compared, or when the server refuses the update, so neither holds it up; that
@@ -166,7 +169,7 @@ is mirrored by `stalwarttest`:
 ```sh
 make submodules          # an ordinary clone lacks the build submodule that every make target needs
 make generate            # go generate ./apis/... + go mod tidy; never hand-edit generated output
-git diff --exit-code     # generated tree must be clean (no codegen drift)
+test -z "$(git status --porcelain)"  # no drift or untracked files, as CI's check-diff
 go build ./...           # compiles
 go vet ./...
 go test ./...            # includes the example and CRD-rule validation
