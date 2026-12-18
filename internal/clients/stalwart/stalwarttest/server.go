@@ -42,7 +42,7 @@ type Server struct {
 // New starts a fake with one singleton, Http, that has a few properties.
 func New() *Server {
 	s := &Server{Singletons: map[string]map[string]any{
-		"Http": {"rateLimitAnonymous": map[string]any{"count": float64(100), "period": "1m"}, "useXForwarded": false},
+		"Http": {"rateLimitAnonymous": map[string]any{"count": float64(100), "period": "1m"}, "usePermissiveCors": false},
 	}}
 	s.Server = httptest.NewServer(http.HandlerFunc(s.serve))
 	return s

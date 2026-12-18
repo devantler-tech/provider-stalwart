@@ -6,6 +6,7 @@ package setting
 
 import (
 	"context"
+	"encoding/json"
 	"reflect"
 	"slices"
 	"strings"
@@ -18,6 +19,8 @@ import (
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 
 	"github.com/devantler-tech/provider-stalwart/apis/v1alpha1"
+	"github.com/devantler-tech/provider-stalwart/internal/clients/stalwart"
+	"github.com/devantler-tech/provider-stalwart/internal/clients/stalwart/stalwarttest"
 	"github.com/devantler-tech/provider-stalwart/internal/controller/controllertest"
 )
 
@@ -44,19 +47,19 @@ func sets(calls []string) int {
 
 func TestObserveBeforeCreateReportsTheObjectMissing(t *testing.T) {
 	_, c := controllertest.Client(t)
-	cr := setting("Http", `{"useXForwarded": true}`, false)
+	cr := setting("Http", `{"usePermissiveCors": true}`, false)
 	obs, err := NewExternal(c).Observe(context.Background(), cr)
 	if err != nil || obs.ResourceExists {
 		t.Fatalf("Observe = %+v, %v; want missing", obs, err)
 	}
-	if !reflect.DeepEqual(cr.Status.AtProvider.Differs, []string{"useXForwarded"}) {
+	if !reflect.DeepEqual(cr.Status.AtProvider.Differs, []string{"usePermissiveCors"}) {
 		t.Errorf("differs = %v", cr.Status.AtProvider.Differs)
 	}
 }
 
 func TestCreateAdoptsWithoutWritingWhenNothingDiffers(t *testing.T) {
 	srv, c := controllertest.Client(t)
-	cr := setting("Http", `{"useXForwarded": false, "rateLimitAnonymous": {"count": 100}}`, false)
+	cr := setting("Http", `{"usePermissiveCors": false, "rateLimitAnonymous": {"count": 100}}`, false)
 	if _, err := NewExternal(c).Create(context.Background(), cr); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -102,7 +105,7 @@ func TestAnotherVariantReplacesTheWholeValue(t *testing.T) {
 func TestObserveNamesDriftWithoutItsValues(t *testing.T) {
 	srv, c := controllertest.Client(t)
 	srv.Singletons["Http"]["password"] = "live-secret"
-	cr := setting("Http", `{"password": {"@type": "EnvironmentVariable", "variable": "P"}, "useXForwarded": false}`, true)
+	cr := setting("Http", `{"password": {"@type": "EnvironmentVariable", "variable": "P"}, "usePermissiveCors": false}`, true)
 	obs, err := NewExternal(c).Observe(context.Background(), cr)
 	if err != nil || !obs.ResourceExists || obs.ResourceUpToDate {
 		t.Fatalf("Observe = %+v, %v; want existing and out of date", obs, err)
@@ -127,7 +130,7 @@ func TestObserveIsUpToDateWhenTheManagedPropertiesMatch(t *testing.T) {
 func TestRefusals(t *testing.T) {
 	srv, c := controllertest.Client(t)
 	ctx := context.Background()
-	for _, value := range []string{`"off"`, `[]`, `null`, `{"id": "singleton"}`} {
+	for _, value := range []string{`"off"`, `[]`, `null`, `{"id": "singleton"}`, `{"rateLimitAnonymous/count": 50}`, `{"a": 1} {"b": 2}`} {
 		if _, err := NewExternal(c).Observe(ctx, setting("Http", value, true)); err == nil {
 			t.Errorf("Observe accepted value %s", value)
 		}
@@ -141,8 +144,8 @@ func TestRefusals(t *testing.T) {
 		t.Errorf("refused resources reached the server: %v", srv.Calls)
 	}
 
-	srv.Refuse = []string{"useXForwarded"}
-	_, err := NewExternal(c).Update(ctx, setting("Http", `{"useXForwarded": true}`, true))
+	srv.Refuse = []string{"usePermissiveCors"}
+	_, err := NewExternal(c).Update(ctx, setting("Http", `{"usePermissiveCors": true}`, true))
 	if err == nil || !strings.Contains(err.Error(), "validationFailed") || strings.Contains(err.Error(), "secret value") {
 		t.Errorf("Update error = %v, want validationFailed without the server's description", err)
 	}
@@ -153,7 +156,7 @@ func TestRefusals(t *testing.T) {
 
 func TestDeleteNeverCallsTheServer(t *testing.T) {
 	srv, c := controllertest.Client(t)
-	cr := setting("Http", `{"useXForwarded": true}`, true)
+	cr := setting("Http", `{"usePermissiveCors": true}`, true)
 	if _, err := NewExternal(c).Delete(context.Background(), cr); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
@@ -185,7 +188,7 @@ func TestSubsetAndMerge(t *testing.T) {
 func TestAFailedReloadStaysPendingUntilAReloadSucceeds(t *testing.T) {
 	srv, c := controllertest.Client(t)
 	ctx := context.Background()
-	cr := setting("Http", `{"useXForwarded": true}`, false)
+	cr := setting("Http", `{"usePermissiveCors": true}`, false)
 	srv.FailReload = true
 	if _, err := NewExternal(c).Create(ctx, cr); err == nil {
 		t.Fatal("Create succeeded although the reload failed")
@@ -193,7 +196,7 @@ func TestAFailedReloadStaysPendingUntilAReloadSucceeds(t *testing.T) {
 	if !cr.Status.AtProvider.ReloadPending || meta.GetExternalName(cr) != "" {
 		t.Fatalf("after a failed reload: pending %t, external name %q", cr.Status.AtProvider.ReloadPending, meta.GetExternalName(cr))
 	}
-	if srv.Singletons["Http"]["useXForwarded"] != true {
+	if srv.Singletons["Http"]["usePermissiveCors"] != true {
 		t.Fatal("the server did not store the change")
 	}
 
@@ -216,7 +219,7 @@ func TestAFailedReloadStaysPendingUntilAReloadSucceeds(t *testing.T) {
 func TestAPendingReloadIsNotUpToDate(t *testing.T) {
 	srv, c := controllertest.Client(t)
 	ctx := context.Background()
-	cr := setting("Http", `{"useXForwarded": false}`, true)
+	cr := setting("Http", `{"usePermissiveCors": false}`, true)
 	cr.Status.AtProvider.ReloadPending = true
 	obs, err := NewExternal(c).Observe(ctx, cr)
 	if err != nil || !obs.ResourceExists || obs.ResourceUpToDate || !strings.Contains(obs.Diff, "reload") {
@@ -234,6 +237,7 @@ func TestAPendingReloadIsNotUpToDate(t *testing.T) {
 // that manage different keys of one property interleave, when they can: the
 // first read waits for the second. Without the per-object lock, both write
 // back what they read and one change is lost.
+// Each Update has its own client, as each reconcile does.
 func TestConcurrentSettingsKeepEachOthersKeys(t *testing.T) {
 	srv, c := controllertest.Client(t)
 	second := make(chan struct{})
@@ -257,10 +261,14 @@ func TestConcurrentSettingsKeepEachOthersKeys(t *testing.T) {
 	var wg sync.WaitGroup
 	errs := make([]error, 2)
 	for i, cr := range []*v1alpha1.Setting{a, b} {
+		client := c
+		if i > 0 {
+			client = newClient(t, srv)
+		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, errs[i] = NewExternal(c).Update(context.Background(), cr)
+			_, errs[i] = NewExternal(client).Update(context.Background(), cr)
 		}()
 	}
 	wg.Wait()
@@ -270,5 +278,75 @@ func TestConcurrentSettingsKeepEachOthersKeys(t *testing.T) {
 	want := map[string]any{"count": float64(50), "period": "2m"}
 	if got := srv.Singletons["Http"]["rateLimitAnonymous"]; !reflect.DeepEqual(got, want) {
 		t.Errorf("rateLimitAnonymous = %v, want %v: one Setting undid the other's change", got, want)
+	}
+}
+
+func newClient(t *testing.T, srv *stalwarttest.Server) *stalwart.Client {
+	t.Helper()
+	c, err := stalwart.New(stalwart.Settings{ServerURL: srv.URL, AllowHTTP: true}, stalwarttest.Key)
+	if err != nil {
+		t.Fatalf("stalwart.New: %v", err)
+	}
+	return c
+}
+
+// TestAnOwedReloadGoesBeforeARefusedUpdate: a refused write stores nothing,
+// so it must neither hold up a reload an earlier write owes nor leave a new
+// one owed.
+func TestAnOwedReloadGoesBeforeARefusedUpdate(t *testing.T) {
+	srv, c := controllertest.Client(t)
+	ctx := context.Background()
+	srv.Refuse = []string{"usePermissiveCors"}
+	cr := setting("Http", `{"usePermissiveCors": true}`, true)
+	cr.Status.AtProvider.ReloadPending = true
+	if _, err := NewExternal(c).Update(ctx, cr); err == nil {
+		t.Fatal("Update accepted a refused property")
+	}
+	if srv.Reloads != 1 || cr.Status.AtProvider.ReloadPending {
+		t.Errorf("owed reload: reloads %d, pending %t; want 1, false", srv.Reloads, cr.Status.AtProvider.ReloadPending)
+	}
+	if _, err := NewExternal(c).Update(ctx, cr); err == nil {
+		t.Fatal("Update accepted a refused property")
+	}
+	if srv.Reloads != 1 || cr.Status.AtProvider.ReloadPending {
+		t.Errorf("after a refusal alone: reloads %d, pending %t; want no new reload", srv.Reloads, cr.Status.AtProvider.ReloadPending)
+	}
+}
+
+func TestNumbersKeepTheirDigits(t *testing.T) {
+	for _, tc := range []struct {
+		a, b string
+		want bool
+	}{
+		{"100", "100", true},
+		{"100", "1e2", true},
+		{"0.5", "5e-1", true},
+		{"9007199254740993", "9007199254740992", false},
+		{"18446744073709551615", "18446744073709551614", false},
+		{"-1", "1", false},
+	} {
+		if got := equal(json.Number(tc.a), json.Number(tc.b)); got != tc.want {
+			t.Errorf("equal(%s, %s) = %t, want %t", tc.a, tc.b, got, tc.want)
+		}
+	}
+	// Both sides go through the decoders that Observe and set use.
+	var live map[string]any
+	if err := decode([]byte(`{"rateLimitAnonymous": {"count": 100, "period": 9007199254740993}}`), &live); err != nil {
+		t.Fatal(err)
+	}
+	period, err := desired(apiextensionsv1.JSON{Raw: []byte(`{"rateLimitAnonymous": {"period": 9007199254740992}}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if differing(period, live) == nil {
+		t.Error("a period one below the live one matched it")
+	}
+	want, err := desired(apiextensionsv1.JSON{Raw: []byte(`{"rateLimitAnonymous": {"count": 50}}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(merge(want["rateLimitAnonymous"], live["rateLimitAnonymous"]))
+	if err != nil || string(b) != `{"count":50,"period":9007199254740993}` {
+		t.Errorf("merged = %s, %v; want the live period's digits kept", b, err)
 	}
 }

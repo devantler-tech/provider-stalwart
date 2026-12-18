@@ -235,7 +235,7 @@ func TestValidation(t *testing.T) {
 		wantErr  string
 	}{
 		"Setting": {
-			manifest: `{kind: Setting, spec: {forProvider: {object: Http, value: {useXForwarded: true, rateLimitAnonymous: {count: 100}}}}}`,
+			manifest: `{kind: Setting, spec: {forProvider: {object: Http, value: {usePermissiveCors: true, rateLimitAnonymous: {count: 100}}}}}`,
 		},
 		"SettingSecretReference": {
 			manifest: `{kind: Setting, spec: {forProvider: {object: Authentication, value: {secret: {"@type": EnvironmentVariable, variable: KEY}}}}}`,
@@ -332,8 +332,8 @@ func TestTransitionRules(t *testing.T) {
 		wantErr  string
 	}{
 		"SettingValueChanged": {
-			old: `{kind: Setting, spec: {forProvider: {object: Http, value: {useXForwarded: true}}}}`,
-			new: `{kind: Setting, spec: {forProvider: {object: Http, value: {useXForwarded: false, rateLimitAnonymous: {count: 5}}}}}`,
+			old: `{kind: Setting, spec: {forProvider: {object: Http, value: {usePermissiveCors: true}}}}`,
+			new: `{kind: Setting, spec: {forProvider: {object: Http, value: {usePermissiveCors: false, rateLimitAnonymous: {count: 5}}}}}`,
 		},
 		"SettingObjectChanged": {
 			old:     `{kind: Setting, spec: {forProvider: {object: Http, value: {}}}}`,

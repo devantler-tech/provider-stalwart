@@ -7,11 +7,14 @@
 package setting
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"maps"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -34,6 +37,8 @@ const (
 	errLive         = "the server sent a %s setting that is not JSON"
 	errUpdate       = "cannot update the %s settings"
 	errReload       = "updated the %s settings, but cannot reload the server's settings"
+	errReloadOwed   = "an earlier update of the %s settings is not reloaded yet, and the reload failed"
+	errPath         = "spec.forProvider.value: a property name must not contain /: set a nested key inside its property's object"
 	errValue        = "spec.forProvider.value must be a JSON object of properties, without id"
 )
 
@@ -120,7 +125,7 @@ func (e *external) read(ctx context.Context, cr *v1alpha1.Setting) (want, live m
 	live = make(map[string]any, len(raw))
 	for k, v := range raw {
 		var x any
-		if json.Unmarshal(v, &x) != nil {
+		if decode(v, &x) != nil {
 			return nil, nil, errors.Errorf(errLive, p.Object)
 		}
 		live[k] = x
@@ -171,9 +176,18 @@ func lock(object string) func() {
 // A write marks a reload pending before it is sent, and only a successful
 // reload clears the mark, which the status keeps across reconciles and
 // restarts: a write the server stored but never reloaded is reloaded later.
+// A reload an earlier write still owes goes first, so that a new write the
+// server refuses cannot hold it up. A refusal stored nothing, so it leaves
+// no reload owed; after any other failed write the server may have stored it.
 func (e *external) set(ctx context.Context, cr *v1alpha1.Setting) error {
 	p := cr.Spec.ForProvider
 	defer lock(p.Object)()
+	if cr.Status.AtProvider.ReloadPending {
+		if err := e.client.ReloadSettings(ctx); err != nil {
+			return errors.Wrapf(err, errReloadOwed, p.Object)
+		}
+		cr.Status.AtProvider.ReloadPending = false
+	}
 	want, live, err := e.read(ctx, cr)
 	if err != nil {
 		return err
@@ -185,10 +199,9 @@ func (e *external) set(ctx context.Context, cr *v1alpha1.Setting) error {
 		}
 		cr.Status.AtProvider.ReloadPending = true
 		if err := e.client.UpdateSingleton(ctx, p.Object, update); err != nil {
+			cr.Status.AtProvider.ReloadPending = !refused(err)
 			return errors.Wrapf(err, errUpdate, p.Object)
 		}
-	}
-	if cr.Status.AtProvider.ReloadPending {
 		if err := e.client.ReloadSettings(ctx); err != nil {
 			return errors.Wrapf(err, errReload, p.Object)
 		}
@@ -197,17 +210,46 @@ func (e *external) set(ctx context.Context, cr *v1alpha1.Setting) error {
 	return nil
 }
 
+// refused reports whether the server answered a write with an error, so
+// that it stored none of it.
+func refused(err error) bool {
+	var set *stalwart.SetError
+	var method *stalwart.MethodError
+	return errors.As(err, &set) || errors.As(err, &method)
+}
+
 // desired decodes the spec's value, which must be an object of properties.
 // The id is the object's, never a property to set.
 func desired(v apiextensionsv1.JSON) (map[string]any, error) {
 	var want map[string]any
-	if json.Unmarshal(v.Raw, &want) != nil || want == nil {
+	if decode(v.Raw, &want) != nil || want == nil {
 		return nil, errors.New(errValue)
 	}
 	if _, ok := want["id"]; ok {
 		return nil, errors.New(errValue)
 	}
+	// The server reads a name with a slash as a path into a property, which
+	// the comparison with the live properties cannot follow.
+	for k := range want {
+		if strings.Contains(k, "/") {
+			return nil, errors.New(errPath)
+		}
+	}
 	return want, nil
+}
+
+// decode decodes one JSON value and keeps each number's digits, which a
+// float64 would round above 2^53.
+func decode(raw []byte, v any) error {
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	if err := d.Decode(v); err != nil {
+		return err
+	}
+	if _, err := d.Token(); !errors.Is(err, io.EOF) {
+		return errors.New("more than one JSON value")
+	}
+	return nil
 }
 
 // differing returns, sorted, the properties of want whose live value does
@@ -230,7 +272,7 @@ func differing(want, live map[string]any) []string {
 func subset(want, live any) bool {
 	wm, ok := want.(map[string]any)
 	if !ok {
-		return reflect.DeepEqual(want, live)
+		return equal(want, live)
 	}
 	lm, ok := live.(map[string]any)
 	if !ok {
@@ -262,4 +304,44 @@ func merge(want, live any) any {
 		out[k] = merge(wv, lm[k])
 	}
 	return out
+}
+
+// equal reports whether two decoded JSON values are the same. Numbers are
+// compared by value: integers exactly, so two that a float64 would round
+// together differ, and other numbers as float64, so 100 and 1e2 match.
+func equal(a, b any) bool {
+	switch x := a.(type) {
+	case json.Number:
+		y, ok := b.(json.Number)
+		return ok && sameNumber(string(x), string(y))
+	case []any:
+		y, ok := b.([]any)
+		return ok && slices.EqualFunc(x, y, equal)
+	case map[string]any:
+		y, ok := b.(map[string]any)
+		return ok && maps.EqualFunc(x, y, equal)
+	default:
+		return reflect.DeepEqual(a, b)
+	}
+}
+
+func sameNumber(a, b string) bool {
+	if a == b {
+		return true
+	}
+	if x, err := strconv.ParseInt(a, 10, 64); err == nil {
+		y, err := strconv.ParseInt(b, 10, 64)
+		if err == nil {
+			return x == y
+		}
+	}
+	if x, err := strconv.ParseUint(a, 10, 64); err == nil {
+		y, err := strconv.ParseUint(b, 10, 64)
+		if err == nil {
+			return x == y
+		}
+	}
+	x, errA := strconv.ParseFloat(a, 64)
+	y, errB := strconv.ParseFloat(b, 64)
+	return errA == nil && errB == nil && x == y
 }

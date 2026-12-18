@@ -69,14 +69,14 @@ func TestGetAndUpdateSingleton(t *testing.T) {
 	if _, ok := got["id"]; ok {
 		t.Error("GetSingleton kept the id")
 	}
-	if string(got["useXForwarded"]) != "false" {
-		t.Errorf("useXForwarded = %s, want false", got["useXForwarded"])
+	if string(got["usePermissiveCors"]) != "false" {
+		t.Errorf("usePermissiveCors = %s, want false", got["usePermissiveCors"])
 	}
 
-	if err := c.UpdateSingleton(ctx, "Http", map[string]any{"useXForwarded": true}); err != nil {
+	if err := c.UpdateSingleton(ctx, "Http", map[string]any{"usePermissiveCors": true}); err != nil {
 		t.Fatalf("UpdateSingleton: %v", err)
 	}
-	if s.Singletons["Http"]["useXForwarded"] != true {
+	if s.Singletons["Http"]["usePermissiveCors"] != true {
 		t.Error("UpdateSingleton did not change the property")
 	}
 	if err := c.ReloadSettings(ctx); err != nil || s.Reloads != 1 {
@@ -87,10 +87,10 @@ func TestGetAndUpdateSingleton(t *testing.T) {
 func TestErrorsNeverQuoteTheServer(t *testing.T) {
 	s := stalwarttest.New()
 	defer s.Close()
-	s.Refuse = []string{"useXForwarded"}
+	s.Refuse = []string{"usePermissiveCors"}
 	ctx := context.Background()
 
-	err := client(t, s.URL, stalwarttest.Key).UpdateSingleton(ctx, "Http", map[string]any{"useXForwarded": true})
+	err := client(t, s.URL, stalwarttest.Key).UpdateSingleton(ctx, "Http", map[string]any{"usePermissiveCors": true})
 	var se *stalwart.SetError
 	if !errors.As(err, &se) || se.Type != "validationFailed" || len(se.Properties) != 1 {
 		t.Fatalf("UpdateSingleton error = %v, want a validationFailed SetError", err)

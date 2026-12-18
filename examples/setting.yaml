@@ -1,7 +1,8 @@
 ---
 # Manages two properties of the server's singleton object Http: whether it
-# trusts X-Forwarded-For, and the count of its anonymous rate limit. The
-# other properties of Http, and the limit's period, are not managed.
+# allows any origin for cross-origin requests (CORS), and the count of its
+# anonymous rate limit. The other properties of Http, and the limit's period,
+# are not managed. Both exist in Stalwart 0.16 and 1.x.
 #
 # Every server has every singleton, so creating this sets what differs and
 # reloads the server's settings; adopting a singleton that already has these
@@ -23,6 +24,6 @@ spec:
   forProvider:
     object: Http
     value:
-      useXForwarded: false
+      usePermissiveCors: false
       rateLimitAnonymous:
         count: 100
