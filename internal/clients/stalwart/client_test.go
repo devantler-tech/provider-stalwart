@@ -167,3 +167,15 @@ func TestNewRefusesHTTPUnlessAllowed(t *testing.T) {
 		t.Errorf("a refused client reached the server: %v", s.Calls)
 	}
 }
+
+// TestTheHTTPClientIgnoresProxies: a proxy named by HTTP_PROXY would receive
+// the API key of every plain-http request, so the client uses none.
+func TestTheHTTPClientIgnoresProxies(t *testing.T) {
+	tr, ok := stalwart.NewHTTPClient().Transport.(*http.Transport)
+	if !ok {
+		t.Fatal("the client has no *http.Transport, so the default one reads the proxy environment")
+	}
+	if tr.Proxy != nil {
+		t.Error("the client's transport uses a proxy")
+	}
+}

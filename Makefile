@@ -218,14 +218,15 @@ help-special: crossplane.help
 # local build has the same cache name, so it would copy the cache a previous
 # run left as if it were this build's. It also extracts every package in the
 # output directory, earlier versions included, into that one name, so the last
-# one it reaches wins. Start it from an empty cache with only this version's
-# packages, so it can deploy nothing but this build, and fails without it.
+# one it reaches wins; a package another platform built earlier would too, as
+# local-deploy builds only this host's. Start it from an empty cache with only
+# this build's package, so it can deploy nothing else, and fails without it.
 local.xpkg.sync: local.xpkg.cache.clean
 local.xpkg.cache.clean:
 	@test -n "$(XPKG_OUTPUT_DIR)" || { $(ERR) XPKG_OUTPUT_DIR is empty; false; }
 	@rm -rf "$(XPKG_OUTPUT_DIR)/cache"
 	@for f in "$(XPKG_OUTPUT_DIR)"/linux_*/*.xpkg; do \
-		case "$$f" in *-$(VERSION).xpkg) ;; *) rm -f "$$f";; esac; \
+		case "$$f" in */linux_$(ARCH)/*-$(VERSION).xpkg) ;; *) rm -f "$$f";; esac; \
 	done
 .PHONY: local.xpkg.cache.clean
 -include build/makelib/controlplane.mk

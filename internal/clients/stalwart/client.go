@@ -60,11 +60,15 @@ var errRedirect = errors.New("refusing to follow a redirect from the Stalwart ma
 // errNoKey is a Secret key without an API key.
 var errNoKey = errors.New("the API key is empty")
 
-// NewHTTPClient returns an HTTP client that times out after DefaultTimeout
-// and never follows redirects.
+// NewHTTPClient returns an HTTP client that times out after DefaultTimeout,
+// never follows redirects and ignores the proxy environment variables, so the
+// server URL alone decides where a request, and the API key in it, goes.
 func NewHTTPClient() *http.Client {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.Proxy = nil
 	return &http.Client{
-		Timeout: DefaultTimeout,
+		Transport: t,
+		Timeout:   DefaultTimeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return errRedirect
 		},

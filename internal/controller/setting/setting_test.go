@@ -618,3 +618,29 @@ func TestOnlyAnErrorThatStoredNothingIsARefusal(t *testing.T) {
 		}
 	}
 }
+
+// TestAWaitingWriteGivesUpWhenItsContextEnds: a reconcile that waits for
+// another Setting's write must end at its own deadline, and then send nothing.
+func TestAWaitingWriteGivesUpWhenItsContextEnds(t *testing.T) {
+	srv, c := controllertest.Client(t)
+	writes <- struct{}{}
+	defer func() { <-writes }()
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := ext(c).Update(ctx, setting("Http", `{"usePermissiveCors": true}`, true))
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("Update error = %v, want the context's deadline", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Update kept waiting for the lock after its context ended")
+	}
+	if len(srv.Calls) != 0 {
+		t.Errorf("calls %v, want none: the write gave up", srv.Calls)
+	}
+}

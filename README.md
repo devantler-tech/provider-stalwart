@@ -42,7 +42,8 @@ The URL must use `https`, because the API key travels in every request. To reach
 the cluster over plain `http` instead, such as `http://stalwart.mail.svc:8080`, also pass
 `--allow-http`, but only where the network path is encrypted below HTTP, for example by a cluster
 network that encrypts the traffic between pods. Without that, anyone who can see the traffic can
-take the key.
+take the key. The provider ignores `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`, so a request goes
+straight to the URL and never through a proxy that would see the key.
 
 Crossplane turns on a provider's resource types only when a `ManagedResourceActivationPolicy`
 activates them. The default policy that Crossplane installs activates every type. If your Crossplane
@@ -171,7 +172,9 @@ Every server has every singleton, so nothing is created: `Create` sets the prope
 and records the external name; adopting a singleton that already has the spec's values writes
 nothing. To only observe one, with `spec.managementPolicies: [Observe]`, set its
 `crossplane.io/external-name` annotation yourself, to the object type. Without it, the provider
-reads the live values but reports that the object does not exist.
+reads the live values but reports that the object does not exist. The provider always enforces
+management policies and has no flag to turn them off: without them, Crossplane would write even for
+an Observe-only `Setting`.
 
 ### External names
 

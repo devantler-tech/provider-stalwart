@@ -16,7 +16,6 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-	"sync"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/controller"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
@@ -38,6 +37,7 @@ const (
 	errUpdate       = "cannot update the %s settings"
 	errReload       = "the %s settings are stored, but the server's settings cannot be reloaded"
 	errSave         = "cannot save the pending reload of the %s settings, so nothing was written"
+	errWait         = "gave up waiting for another Setting's write; the %s settings are unchanged"
 	diffPending     = "a reload of the server's settings is pending"
 	errPath         = "spec.forProvider.value: a property name must not contain /: set a nested key inside its property's object"
 	errValue        = "spec.forProvider.value must be a JSON object of properties, without id"
@@ -192,7 +192,11 @@ func (e *external) Disconnect(context.Context) error { return nil }
 // otherwise install an older snapshot after a newer one. A reload the provider
 // abandons, after its timeout or when its pod stops, may still run on the
 // server; the README says to reload by hand after either.
-var writes sync.Mutex
+//
+// It is a one-slot channel rather than a mutex, so a reconcile whose context
+// ends while another Setting writes gives up instead of waiting past its
+// deadline.
+var writes = make(chan struct{}, 1)
 
 // set sends the properties that differ, then reloads the server's settings,
 // which the server needs before it serves them. It reads the object again
@@ -213,9 +217,18 @@ var writes sync.Mutex
 // saves a mark it cleared itself; otherwise the next reconcile would reload
 // again. Should that save fail, the cost is that one extra reload.
 func (e *external) set(ctx context.Context, cr *v1alpha1.Setting) error {
+	select {
+	case writes <- struct{}{}:
+	case <-ctx.Done():
+		return errors.Wrapf(ctx.Err(), errWait, cr.Spec.ForProvider.Object)
+	}
+	defer func() { <-writes }()
+	return e.write(ctx, cr)
+}
+
+// write is set's work, done while it holds the writes lock.
+func (e *external) write(ctx context.Context, cr *v1alpha1.Setting) error {
 	p := cr.Spec.ForProvider
-	writes.Lock()
-	defer writes.Unlock()
 	stored := cr.Status.AtProvider.ReloadPending
 	defer func() {
 		if stored && !cr.Status.AtProvider.ReloadPending {

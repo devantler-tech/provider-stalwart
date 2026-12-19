@@ -53,8 +53,10 @@ another host. The flag is a container argument, so whoever can write the provide
 cluster admins write them. `CheckSettings` refuses a URL that is not absolute `https`, or
 `http` with the `--allow-http` flag (only for a network path encrypted below HTTP, such as a
 cluster network that encrypts pod traffic), or that has user information, a query or a fragment.
-The HTTP client refuses redirects and has a 30-second timeout; the client never retries, because
-the managed reconciler does. `TestCheckSettings` and `TestNewRefusesHTTPUnlessAllowed` guard it.
+The HTTP client refuses redirects, ignores the proxy environment variables (a proxy would see the
+key of a plain-`http` request) and has a 30-second timeout; the client never retries, because the
+managed reconciler does. `TestCheckSettings`, `TestNewRefusesHTTPUnlessAllowed` and
+`TestTheHTTPClientIgnoresProxies` guard it.
 The provider reads key Secrets directly, one named Secret per reconcile: `--enable-secret-cache`
 defaults to off, so no informer brings other Secrets into its memory.
 
@@ -155,7 +157,7 @@ defaults to off, so no informer brings other Secrets into its memory.
   `TestTheMarkIsSavedBeforeTheWrite`,
   `TestNothingIsWrittenWhenTheMarkCannotBeSaved`, `TestACreateSavesTheMarkItClears` and
   `TestAPendingReloadReportsAFailedReadWhenItCannotWrite` guard it.
-- **Settings never undo each other, and reloads never overlap.** `set` holds one package-wide mutex
+- **Settings never undo each other, and reloads never overlap.** `set` holds one package-wide lock
   from its read to the reload, so two `Setting`s that manage different keys of one property cannot
   write back a stale value, as long as they agree on its `@type` (another `@type` replaces the whole
   value, the other `Setting`'s keys included; the README says so), and two reloads cannot overlap:
@@ -163,11 +165,16 @@ defaults to off, so no informer brings other Secrets into its memory.
   install an older snapshot after a newer one. The one gap is a reload the provider abandons while
   the server still runs it, after the 30-second client timeout or when its pod stops (a rollout, a
   restart, an eviction); Stalwart does not order reloads and the lease cannot fence a request the
-  server already accepted, so the README says to reload by hand after either. The mutex is per
-  process: leader election, on by default with the lease released on stop, keeps one provider pod
-  active, even during a rollout. It does not cover other writers, such as the web administration.
-  `TestConcurrentSettingsKeepEachOthersKeys` and `TestSettingsOfDifferentObjectsNeverOverlap` guard
-  it; both fail without the lock.
+  server already accepted, so the README says to reload by hand after either. The lock is a
+  one-slot channel, so a reconcile whose context ends while it waits gives up and sends nothing. It
+  is per process: leader election, on by default with the lease released on stop, keeps one
+  provider pod active, even during a rollout. It does not cover other writers, such as the web
+  administration. `TestConcurrentSettingsKeepEachOthersKeys` and
+  `TestSettingsOfDifferentObjectsNeverOverlap` guard it, and both fail without the lock;
+  `TestAWaitingWriteGivesUpWhenItsContextEnds` guards the wait.
+- **Management policies are always enforced.** `cmd/provider` enables the feature with no flag to
+  turn it off: without it the managed reconciler ignores the policies and writes even for an
+  Observe-only `Setting`.
 - **The annotation says a singleton is managed.** A `Setting` is never created, so with `[Observe]`
   and no external name, `Observe` reads the live values but reports that the object does not exist;
   an external name other than the object type is an error. `TestObserveBeforeCreateReportsTheObjectMissing`
