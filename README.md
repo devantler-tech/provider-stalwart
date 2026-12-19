@@ -197,6 +197,11 @@ the provider pod stopped during the withdrawal, reload the settings yourself onc
 settled.
 `status.atProvider.differs` lists the names of the properties that differ, never their values.
 
+Do not change a new `Setting`'s spec while it is still being created: wait until it has its
+external name. Crossplane can report a change made in that moment as `Synced` for the new
+generation one reconcile before the provider has applied it, and the checks above would then pass
+too early. The next reconcile, which follows at once, corrects the status.
+
 Several `Setting`s may manage different properties of one object, or different keys of one
 property. One provider instance, which leader election ensures, writes one `Setting` at a time,
 so they never undo each other's change, as long as `Setting`s that share a property agree on its

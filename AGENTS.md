@@ -150,6 +150,11 @@ defaults to off, so no informer brings other Secrets into its memory.
     external name that method is `Update`: the managed reconciler calls `Create` only for a missing
     resource. For one without, it calls `Create` when allowed and otherwise goes on to `Update`, so
     either counts.
+  - After `Create`, the managed reconciler saves the create annotations and, on a conflict, loads
+    the newer object and marks it `Synced` at its generation, though `Create` applied the previous
+    one. The status the provider saved can then read as up to date for a spec it has not applied,
+    until the reconcile the reconciler requeues at once. The provider cannot prevent this in the
+    runtime, so the README tells the operator not to change a `Setting` while it is being created.
   - An Observe-only `Setting` never sends a reload it owes, by design: Observe stays read-only. The
     README says to change the policies first, wait until the `Synced` condition's
     `observedGeneration` equals `metadata.generation` (the managed reconciler stamps it on every
