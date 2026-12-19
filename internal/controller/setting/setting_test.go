@@ -644,3 +644,16 @@ func TestAWaitingWriteGivesUpWhenItsContextEnds(t *testing.T) {
 		t.Errorf("calls %v, want none: the write gave up", srv.Calls)
 	}
 }
+
+// TestANestedVariantReplacesOnlyItsObject: merge keeps the keys of every level
+// whose @type matches, and replaces whole only the nested object whose @type
+// differs, as the README says.
+func TestANestedVariantReplacesOnlyItsObject(t *testing.T) {
+	live := map[string]any{"x": "old", "y": "kept", "inner": map[string]any{"@type": "A", "k": "1", "j": "dropped"}}
+	want := map[string]any{"x": "new", "inner": map[string]any{"@type": "B", "k": "2"}}
+	got := merge(want, live)
+	wantMerged := map[string]any{"x": "new", "y": "kept", "inner": map[string]any{"@type": "B", "k": "2"}}
+	if !reflect.DeepEqual(got, wantMerged) {
+		t.Errorf("merge = %v, want %v", got, wantMerged)
+	}
+}

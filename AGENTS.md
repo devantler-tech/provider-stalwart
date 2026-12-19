@@ -163,8 +163,9 @@ defaults to off, so no informer brings other Secrets into its memory.
   `TestAPendingReloadReportsAFailedReadWhenItCannotWrite` guard it.
 - **Settings never undo each other, and reloads never overlap.** `set` holds one package-wide lock
   from its read to the reload, so two `Setting`s that manage different keys of one property cannot
-  write back a stale value, as long as they agree on its `@type` (another `@type` replaces the whole
-  value, the other `Setting`'s keys included; the README says so), and two reloads cannot overlap:
+  write back a stale value, as long as they agree on its `@type` and every nested one (`merge`
+  replaces the whole value at the level where a `@type` differs, the other `Setting`'s keys in it
+  included; the README says so), and two reloads cannot overlap:
   Stalwart builds a reload from the settings it reads when the reload starts, so a slow reload could
   install an older snapshot after a newer one. The one gap is a reload the provider abandons while
   the server still runs it, after the 30-second client timeout or when its pod stops (a rollout, a
@@ -215,7 +216,9 @@ make lint                # golangci-lint, 0 issues
 
 `make build` additionally assembles the Crossplane package image (xpkg) — it needs Docker and is what CI
 publishes on release. `make local-deploy` installs it into Crossplane on a kind cluster and requires
-the provider's pod to stay Ready, with no restart, for 30 seconds, and
+the provider's pod to stay Ready, with no restart, for 30 seconds. Every local build has the same
+package reference, so Crossplane may keep the CRDs it installed first: after changing an API, run
+`make controlplane.down` before `make local-deploy`. Separately,
 `hack/validate-examples.sh` dry-runs `examples/` against a disposable cluster; CI runs both. No test
 ever contacts a real Stalwart server.
 

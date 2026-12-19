@@ -160,9 +160,10 @@ and wait for its `Setting` to be up to date before you change another one.
 
 Several `Setting`s may manage different properties of one object, or different keys of one
 property. The provider writes one `Setting` at a time, so they never undo each other's change, as
-long as `Setting`s that share a property agree on its `@type`. A `Setting` that sets another
-`@type` replaces the whole value, the other `Setting`'s keys included, so give a property's variant
-and the keys that depend on it to one `Setting`. The provider cannot hold off other writers, such
+long as `Setting`s that share a property agree on its `@type` and on each `@type` nested inside it.
+A `Setting` that sets another `@type` replaces the whole value at that level, the property or the
+nested object, the other `Setting`'s keys in it included, so give a variant and the keys that
+depend on it to one `Setting`. The provider cannot hold off other writers, such
 as the web administration: a change another writer makes to an unmanaged key of a managed
 property, between the provider's read and its write, can be lost.
 
@@ -255,7 +256,11 @@ all change:
    included. If the old server will keep serving, check in its web administration that what it
    stores is what it should serve, then reload its settings yourself before you go on.
 
-3. Change the URL, and the key in every Secret that a config names. Delete a config that has no
+3. First suspend whatever else writes the configs or their key Secrets, such as a Flux
+   `Kustomization` or a Secret operator, until step 4's checks pass, and point its source at the new
+   keys before you resume it. The provider cannot tell an old server's key from a new one's, so a
+   reference or a value changed back sends an old key to the new server. Change the URL, and the
+   key in every Secret that a config names. Delete a config that has no
    key for the new server, together with the `Setting`s that use it, with
    `kubectl delete --wait=false`: the stopped provider cannot remove their finalizers yet, so a
    delete that waits never returns. These commands list the configs:
