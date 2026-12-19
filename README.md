@@ -87,8 +87,11 @@ The provider sends the value a config names to the server as its bearer token, e
 observe, and whatever that value is. Whoever can create a `ProviderConfig` and a `Setting` in a
 namespace can make it send any Secret value there, even without the right to read that Secret, and
 act with it when it is a Stalwart key. Grant those rights only to whoever may use every Secret in
-that namespace. A `ClusterProviderConfig` can name a Secret in any namespace the provider may
-read, so let only cluster admins write `ClusterProviderConfig`s.
+that namespace. Editing a `ProviderConfig` that a `Setting` already uses is that right on its own:
+at its next reconcile the `Setting` sends the Secret the edit names, even with only `Observe`. So
+grant write on `ProviderConfig`s only to whoever may use every Secret in that namespace, whoever
+writes the `Setting`s. A `ClusterProviderConfig` can name a Secret in any namespace the provider
+may read, so let only cluster admins write `ClusterProviderConfig`s.
 
 ## Use
 
@@ -133,15 +136,16 @@ owed is sent after the `Setting`'s next change, so once a revert in Git is writt
 reload never serves the change you reverted. When the server refuses the change, or a value cannot
 be read or compared, the owed reload is sent at once, so neither can hold it up; that reload
 activates what the server stores, a change you have reverted included. A refused change stores
-nothing, so it does not make the provider reload. The provider writes and reloads one `Setting` at
-a time, so two of its reloads overlap only when it abandons one the server may still be running:
-the client gives up after 30 seconds, and a provider pod that stops, in a rollout, a restart or an
-eviction, drops the reload it was waiting for. Stalwart does not order reloads (each reads the
-stored settings, then activates what it built), so if that reload finishes after the provider's
-next one, its older settings stay active with no mark left, and no lease or lock in the provider
-can stop it. When a `Setting` reports that the server's settings cannot be reloaded, or the
-provider pod has stopped while it may have been writing, reload them yourself once the server has
-settled.
+nothing, so it does not make the provider reload. A partial failure (`serverPartialFail`) is the
+one error that may have stored part of the change, so it keeps the reload owed. The provider
+writes and reloads one `Setting` at a time, so two of its reloads overlap only when it abandons one
+the server may still be running: the client gives up after 30 seconds, and a provider pod that
+stops, in a rollout, a restart or an eviction, drops the reload it was waiting for. Stalwart does
+not order reloads (each reads the stored settings, then activates what it built), so if that
+reload finishes after the provider's next one, its older settings stay active with no mark left,
+and no lease or lock in the provider can stop it. When a `Setting` reports that the server's
+settings cannot be reloaded, or the provider pod has stopped while it may have been writing, reload
+them yourself once the server has settled.
 
 A reload activates every setting the server stores, whoever sends it. While a `Setting` still owes
 a reload, a reload for another `Setting`, or one from the web administration, therefore also

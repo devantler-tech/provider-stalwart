@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -562,10 +563,12 @@ func TestSettingsOfDifferentObjectsNeverOverlap(t *testing.T) {
 	b := setting("Authentication", `{"maxFailedAttempts": 5}`, true)
 	var wg sync.WaitGroup
 	for _, cr := range []*v1alpha1.Setting{a, b} {
+		// newClient may call t.Fatalf, which only the test's own goroutine may.
+		client := newClient(t, srv)
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, err := ext(newClient(t, srv)).Update(context.Background(), cr); err != nil {
+			if _, err := ext(client).Update(context.Background(), cr); err != nil {
 				t.Errorf("Update %s: %v", cr.Spec.ForProvider.Object, err)
 			}
 		}()
@@ -593,5 +596,25 @@ func TestAnArrayIsComparedAndReplacedWhole(t *testing.T) {
 	got := merge(want["a"], live["a"]).([]any)
 	if len(got) != 1 || len(got[0].(map[string]any)) != 1 {
 		t.Errorf("merge of an array = %v, want the spec's array whole", got)
+	}
+}
+
+// TestOnlyAnErrorThatStoredNothingIsARefusal: a refusal lets the reload mark
+// go, so it must cover only answers that promise the server stored nothing.
+func TestOnlyAnErrorThatStoredNothingIsARefusal(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err  error
+		want bool
+	}{
+		"a refused property": {&stalwart.SetError{Type: "invalidProperties"}, true},
+		"a method error":     {&stalwart.MethodError{Type: "invalidArguments"}, true},
+		"a wrapped refusal":  {fmt.Errorf("update: %w", &stalwart.MethodError{Type: "serverFail"}), true},
+		"a partial failure":  {&stalwart.MethodError{Type: "serverPartialFail"}, false},
+		"a wrapped partial":  {fmt.Errorf("update: %w", &stalwart.MethodError{Type: "serverPartialFail"}), false},
+		"a transport error":  {errors.New("connection reset"), false},
+	} {
+		if got := refused(tc.err); got != tc.want {
+			t.Errorf("%s: refused = %t, want %t", name, got, tc.want)
+		}
 	}
 }

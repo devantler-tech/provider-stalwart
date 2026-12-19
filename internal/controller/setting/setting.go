@@ -279,11 +279,16 @@ func (e *external) reload(ctx context.Context, cr *v1alpha1.Setting) error {
 }
 
 // refused reports whether the server answered a write with an error, so
-// that it stored none of it.
+// that it stored none of it. JMAP (RFC 8620, section 3.6.2) promises that a
+// method-level error leaves the server unchanged, except serverPartialFail,
+// which says some of the change may be stored: that keeps the reload owed.
 func refused(err error) bool {
 	var set *stalwart.SetError
 	var method *stalwart.MethodError
-	return errors.As(err, &set) || errors.As(err, &method)
+	if errors.As(err, &method) {
+		return method.Type != "serverPartialFail"
+	}
+	return errors.As(err, &set)
 }
 
 // desired decodes the spec's value, which must be an object of properties.

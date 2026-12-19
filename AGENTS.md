@@ -25,7 +25,7 @@ of its own; no Stalwart SDK exists in Go.
 | `apis/v1alpha1/*_types.go`               | the kind and the provider configs: fields, validation markers, CEL rules     |
 | `apis/v1alpha1/zz_generated.*.go`        | **generated** deepcopy and managed-resource methods                          |
 | `package/crds/**`                        | **generated** CRDs                                                           |
-| `apis/validation_test.go`                | checks `examples/` and the CRD rules against the generated CRDs, offline     |
+| `apis/validation_test.go`                | checks `examples/` and the CRD rules against the generated CRDs, offline; skips `examples/install.yaml`, outside the provider's API group |
 | `internal/clients/stalwart`              | the client: one JMAP call, singletons, reload, error sanitizing              |
 | `internal/clients/stalwart/stalwarttest` | an in-memory fake of the management API methods the provider uses, for tests |
 | `internal/controller/reconciler`         | what every controller shares: provider config → client, wiring             |
@@ -34,7 +34,7 @@ of its own; no Stalwart SDK exists in Go.
 | `internal/controller/config`             | the `ProviderConfig` and `ClusterProviderConfig` usage controllers           |
 | `cmd/provider`                           | the provider binary                                                          |
 | `examples/**`                            | install, provider configs and a `Setting` (placeholders, no secrets)         |
-| `hack/validate-examples.sh`              | applies `examples/` to a throwaway cluster with `--dry-run=server` (CI)      |
+| `hack/validate-examples.sh`              | applies `examples/` to a throwaway cluster with `--dry-run=server` (CI); skips `examples/install.yaml` |
 | `cluster/local/runtimeconfig.yaml`       | the runtime configuration, with `--server-url`, that `make local-deploy` uses |
 | `build/`                                 | the `crossplane/build` submodule: make targets for build, lint, test, xpkg   |
 
@@ -142,7 +142,10 @@ defaults to off, so no informer brings other Secrets into its memory.
     that `Setting` is reconciled. The README says so; nothing coordinates pending marks across
     `Setting`s.
   - A refusal (`SetError` or `MethodError`: the server stored nothing) clears the mark of the new
-    update; after any other failed update the server may have stored it, so the mark stays.
+    update; after any other failed update the server may have stored it, so the mark stays. JMAP
+    (RFC 8620, section 3.6.2) promises an unchanged server for every method error but
+    `serverPartialFail`, so that one is not a refusal. `TestOnlyAnErrorThatStoredNothingIsARefusal`
+    guards it.
   - The managed reconciler puts the stored status back after `Create`, so `set` saves a mark it
     cleared itself; a failed save only costs one more reload.
 
