@@ -336,7 +336,9 @@ all change:
    ```
 
 4. Set the replicas back to `1`, then check that the configs and `Setting`s you deleted are gone.
-   Deleting a `Setting` never calls the server.
+   Deleting a `Setting` never calls the server. If you suspended the controller that applies the
+   runtime config in step 1, put the new URL in its source before you resume it: resumed with the
+   old source, it restores the old URL, and the provider sends the new keys to the old server.
 
 ## Contribute
 
