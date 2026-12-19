@@ -101,7 +101,9 @@ defaults to off, so no informer brings other Secrets into its memory.
   defaults the replica count when the runtime config leaves it unset, and with no pod nothing reads
   the key. It waits until the Deployment, named after the current
   revision, shows `spec.replicas` 0 with its generation observed and no pod is left: an empty pod
-  list alone can be momentary. Pausing the `Setting`s is no barrier: a fixed wait does not
+  list alone can be momentary. A provider process outside the cluster (`make run`) is
+  no pod, so the README has the operator stop every such process as well. Pausing the `Setting`s
+  is no barrier: a fixed wait does not
   bound when the provider sees the annotation, and an old `ReconcilePaused` condition can outlive an
   unpause. While it is stopped, the README has the operator reload the old server for any
   `Setting` still marked (a mark does not say which server it is owed by), after checking that
@@ -136,7 +138,8 @@ defaults to off, so no informer brings other Secrets into its memory.
   from the spec, so a reload there would activate a value the spec no longer wants, such as one
   it withdrew, while waiting only delays the earlier change
   (`TestAnOwedReloadWaitsWhenTheNewMarkCannotBeSaved`). Only a successful `ReloadSettings` clears
-  the mark.
+  a mark an earlier write left; the mark of an update the server refused, having stored nothing,
+  is taken back without one, as described below.
   - While it is set, `Observe` reports the `Setting` out of date (or missing, without an external
     name). When the management policies allow a method that sends the reload, it reads nothing:
     the reconcile has one deadline, and a slow read would leave `set` no time for the reload

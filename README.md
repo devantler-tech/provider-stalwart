@@ -294,6 +294,9 @@ all change:
    inactive revision, and the pods of every revision carry the label the last command selects:
    Crossplane v2.0 to v2.5 do both. On a later release, check that its provider pods still carry
    `pkg.crossplane.io/provider` with the `Provider`'s name before you rely on that command.
+   These checks see only pods. A provider started outside the cluster, with `make run` or by
+   hand, keeps its old URL and reads the replaced Secrets too: stop every such process and wait
+   for it to exit before you go on.
 
 2. Make sure the old server owes no reload. A mark does not say which server it is owed by, so
    after the move the provider would reload only the new one. With no pod left, nothing changes
