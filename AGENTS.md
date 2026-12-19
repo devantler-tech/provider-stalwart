@@ -97,8 +97,10 @@ defaults to off, so no informer brings other Secrets into its memory.
   list alone can be momentary. Pausing the `Setting`s is no barrier: a fixed wait does not
   bound when the provider sees the annotation, and an old `ReconcilePaused` condition can outlive an
   unpause. While it is stopped, the README has the operator reload the old server for any
-  `Setting` still marked (a mark does not say which server it is owed by), and delete configs and
-  `Setting`s with `--wait=false`, since only the running provider removes their finalizers.
+  `Setting` still marked (a mark does not say which server it is owed by), after checking that
+  what the old server stores is safe to activate (a mark is saved before the write, so it does not
+  prove one), and delete configs and `Setting`s with `--wait=false`, since only the running
+  provider removes their finalizers.
 - **Delete changes nothing in Stalwart, and deletion never waits on it.** A singleton cannot be
   deleted. The `Setting` connector leaves `Deletes` false, so a resource being deleted gets a client
   that reports it gone without calling Stalwart, and the finalizer comes off even when the server or
@@ -136,7 +138,9 @@ defaults to off, so no informer brings other Secrets into its memory.
     `reloadPending`.
     Deleting a `Setting` takes the same steps first, since the provider forgets a mark on delete.
   - `set` folds an owed reload into the reload after its write, so a change the spec has since
-    withdrawn is never activated on its own. It sends the owed reload at once when the value cannot
+    withdrawn by writing the old value is never activated on its own. Removing the property from
+    `value` writes nothing, so the owed reload activates the stored change; the README says to
+    write the old value instead. It sends the owed reload at once when the value cannot
     be read or compared, or when the server refuses the update, so neither holds it up; that
     reload activates what the server stores, a withdrawn change included.
   - A reload activates every setting the server stores, so another `Setting`'s reload, or one from

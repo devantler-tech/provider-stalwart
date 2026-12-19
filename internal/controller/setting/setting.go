@@ -207,11 +207,13 @@ var writes = make(chan struct{}, 1)
 // later.
 //
 // A reload an earlier write still owes is folded into the reload after the
-// new write, so a change the spec has since withdrawn is never activated on
-// its own. It is sent anyway when the value cannot be read or compared, or
-// when the server refuses the new write: a refusal stored nothing, so it
-// leaves only the earlier reload owed; after any other failed write the
-// server may have stored it, so the mark stays.
+// new write, so a change the spec has since withdrawn, by writing the old
+// value, is never activated on its own. Removing the property writes nothing,
+// so the owed reload then activates the stored change. It is sent anyway
+// when the value cannot be read or compared, or when the server refuses the
+// new write: a refusal stored nothing, so it leaves only the earlier reload
+// owed; after any other failed write the server may have stored it, so the
+// mark stays.
 //
 // The managed reconciler puts the stored status back after Create, so set
 // saves a mark it cleared itself; otherwise the next reconcile would reload

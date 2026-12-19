@@ -134,9 +134,12 @@ reconciles one `Setting` twice at once, so by then no reconcile that could still
 If it is `true`, give write access back until it clears.
 It saves that mark to the status before it writes, so not even a crash loses it. A reload still
 owed is sent after the `Setting`'s next change, so once a revert in Git is written, the `Setting`'s
-reload never serves the change you reverted. When the server refuses the change, or a value cannot
-be read or compared, the owed reload is sent at once, so neither can hold it up; that reload
-activates what the server stores, a change you have reverted included. A refused change stores
+reload never serves the change you reverted. A revert means setting the property back to the value
+the server should hold: removing it from `value` writes nothing, so the owed reload activates the
+stored change. If the spec never set that property before, write its old value explicitly. When
+the server refuses the change, or a value cannot be read or compared, the owed reload is sent at
+once, so neither can hold it up; that reload activates what the server stores, a change you have
+reverted included. A refused change stores
 nothing, so it does not make the provider reload. A partial failure (`serverPartialFail`) is the
 one error that may have stored part of the change, so it keeps the reload owed. The provider
 writes and reloads one `Setting` at a time, so two of its reloads overlap only when it abandons one
@@ -151,8 +154,8 @@ them yourself once the server has settled.
 A reload activates every setting the server stores, whoever sends it. While a `Setting` still owes
 a reload, a reload for another `Setting`, or one from the web administration, therefore also
 activates that `Setting`'s stored change, even one you have since reverted in Git, until that
-`Setting` is reconciled. To withdraw such a change at once, revert it and wait for its `Setting` to
-be up to date before you change another one.
+`Setting` is reconciled. To withdraw such a change at once, set the property back to its old value
+and wait for its `Setting` to be up to date before you change another one.
 `status.atProvider.differs` lists the names of the properties that differ, never their values.
 
 Several `Setting`s may manage different properties of one object, or different keys of one
@@ -246,8 +249,11 @@ all change:
      -o custom-columns="$cols,PENDING:.status.atProvider.reloadPending"
    ```
 
-   If any `Setting` shows `true`, its change is stored on the old server but not active yet:
-   reload the old server's settings yourself before you go on.
+   If any `Setting` shows `true`, the provider may have stored a change on the old server that is
+   not active yet. The mark is saved before the write, so it does not prove the write happened,
+   and a reload activates everything the old server stores, changes from its web administration
+   included. If the old server will keep serving, check in its web administration that what it
+   stores is what it should serve, then reload its settings yourself before you go on.
 
 3. Change the URL, and the key in every Secret that a config names. Delete a config that has no
    key for the new server, together with the `Setting`s that use it, with
