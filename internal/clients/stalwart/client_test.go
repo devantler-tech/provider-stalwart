@@ -226,3 +226,23 @@ func TestAnHTTPErrorTheServerFinishedIsAnAnswer(t *testing.T) {
 		}
 	}
 }
+
+// TestAnAnswerThatBothConfirmsAndRefusesIsNotARefusal: a SetError lets the
+// controller drop the reload, so an answer that also confirms the update,
+// which may have stored it, must not become one.
+func TestAnAnswerThatBothConfirmsAndRefusesIsNotARefusal(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"methodResponses": []any{
+			[]any{"x:Http/set", map[string]any{
+				"updated":    map[string]any{"singleton": nil},
+				"notUpdated": map[string]any{"singleton": map[string]any{"type": "invalidProperties"}},
+			}, "c"},
+		}})
+	}))
+	defer srv.Close()
+	err := client(t, srv.URL, stalwarttest.Key).UpdateSingleton(context.Background(), "Http", map[string]any{cors: true})
+	var answer *stalwart.AnswerError
+	if !errors.As(err, &answer) {
+		t.Errorf("UpdateSingleton error = %v, want an AnswerError", err)
+	}
+}

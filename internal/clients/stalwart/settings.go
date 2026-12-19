@@ -71,14 +71,18 @@ func (c *Client) UpdateSingleton(ctx context.Context, object string, properties 
 	if err := c.call(ctx, "x:"+object+"/set", args, &out); err != nil {
 		return err
 	}
-	if e, ok := out.NotUpdated[SingletonID]; ok {
+	e, refused := out.NotUpdated[SingletonID]
+	_, updated := out.Updated[SingletonID]
+	switch {
+	case refused && !updated:
 		return setError(e)
+	case updated && !refused:
+		return nil
 	}
-	if _, ok := out.Updated[SingletonID]; !ok {
-		reason := fmt.Sprintf("the Stalwart management API did not confirm the update of %s", object)
-		return &AnswerError{Reason: reason}
-	}
-	return nil
+	// An answer that neither confirms nor refuses the update, or does both,
+	// says nothing, and may follow a stored one.
+	reason := fmt.Sprintf("the Stalwart management API did not confirm the update of %s", object)
+	return &AnswerError{Reason: reason}
 }
 
 // ReloadSettings asks the server to apply its stored settings, as the

@@ -75,7 +75,9 @@ provider's logs, conditions or events.
 
 Managed resources use the `ClusterProviderConfig` named `default` unless they set
 `spec.providerConfigRef`. Whoever can create a managed resource of this provider can change every
-setting the API key may change, so a `ClusterProviderConfig` lists the namespaces whose resources
+setting the API key may change, and, even with only `Observe`, read them: a `Setting`'s status says
+whether each property matches the value its spec gives, so its author can test a guess at any value
+the key can read. So a `ClusterProviderConfig` lists the namespaces whose resources
 may use it in `spec.allowedNamespaces`, and the provider refuses every other namespace before it
 reads the key. List only namespaces that platform admins alone can write to. A reconcile that
 passed the list just before you narrowed it can still read the key after that, so when you narrow
@@ -157,8 +159,10 @@ and no lease or lock in the provider can stop it. A write it abandons the same w
 a later reload: the provider keeps the mark and leaves the reload for a later reconcile, but if
 that reconcile finds the stored settings already matching the spec, it reloads and clears the mark
 before the write lands. The write then waits, stored but not active, until the provider sees the
-drift at a later reconcile and writes the spec again; any reload before that, such as one made in
-the web administration, activates it. When a `Setting` reports that the server's settings cannot
+drift at a later reconcile and writes the spec again, which it does only while the spec still sets
+that property: a property removed from the spec is never compared again, so nothing repairs it.
+Any reload before that, such as one made in the web administration, activates it. When a
+`Setting` reports that the server's settings cannot
 be reloaded, that a request to the server failed, or the provider pod has stopped while it may have
 been writing, check the stored settings in the web administration, and reload them yourself once
 the server has settled.

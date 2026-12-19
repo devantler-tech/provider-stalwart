@@ -63,7 +63,9 @@ defaults to off, so no informer brings other Secrets into its memory.
 ## Behaviour that must not regress
 
 - **No API key and no property value in status, events, logs or errors.** `status.atProvider.differs`
-  and the `Diff` name properties, never their values. Client errors never repeat the URL, the key or
+  and the `Diff` name properties, never their values. Naming them still tells a `Setting`'s author
+  whether each value matches the one the spec gives, so writing `Setting`s is a read delegation
+  too, even with only `Observe`; the README says so. Client errors never repeat the URL, the key or
   the response body; a method error keeps only its type, and a refused `set` only its type and the
   refused property names, because the server's description may quote a value.
   `TestErrorsNeverQuoteTheServer`, `TestObserveNamesDriftWithoutItsValues` and `TestRefusals` guard
@@ -151,8 +153,9 @@ defaults to off, so no informer brings other Secrets into its memory.
     update; after any other failed update the server may have stored it, so the mark stays. A
     `MethodError` is never a refusal: Stalwart writes the object before it clears its caches
     (`crates/jmap/src/registry/set.rs`), and a failure there is a method error. A complete answer
-    the client cannot use (undecodable, another call's, a refusal with no type, unconfirmed,
-    oversized, or a non-200 status with its body read) is an `AnswerError`; a body cut off on the
+    the client cannot use (undecodable, another call's, a refusal with no type, unconfirmed or both
+    confirmed and refused, oversized, or a non-200 status with its body read) is an `AnswerError`
+    (`TestAnAnswerThatBothConfirmsAndRefusesIsNotARefusal`); a body cut off on the
     way and a gateway's 502 or 504 are not. After a `MethodError` or an `AnswerError` the server
     finished the call, so `failedUpdate` sends the owed reload at once; after a request that failed
     on the way it waits for the next reconcile, as the write may still land.
@@ -178,7 +181,8 @@ defaults to off, so no informer brings other Secrets into its memory.
   abandons while the server still runs it, after the 30-second client timeout or when its pod stops
   (a rollout, a restart, an eviction); Stalwart does not order requests and the lease cannot fence
   one the server already accepted. An abandoned write can land after a later reload that cleared
-  the mark, so it stays stored but inactive until the next reconcile sees the drift. The README
+  the mark, so it stays stored but inactive until the next reconcile sees the drift, and for good
+  when the spec no longer sets that property, as nothing compares it then. The README
   says to check and reload by hand after either. The lock is a
   one-slot channel, so a reconcile whose context ends while it waits gives up and sends nothing. It
   is per process: leader election, on by default with the lease released on stop, keeps one
