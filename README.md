@@ -115,7 +115,7 @@ as the management API takes it. Properties it leaves out are not managed and kee
 A property name must not contain `/`, which the server would read as a path into another property:
 set a nested key inside its property's object instead. Write integers plainly, within the signed
 64-bit range: those keep every digit, so two integers that a floating-point number cannot tell apart
-still differ. Kubernetes itself rounds a larger integer, or a number written with an exponent,
+still differ. Kubernetes itself can round a larger integer, or a number written with an exponent,
 before the provider sees it.
 
 A property is compared with its live value at every level of the objects the spec sets: an object
@@ -153,9 +153,15 @@ the server may still be running: the client gives up after 30 seconds, and a pro
 stops, in a rollout, a restart or an eviction, drops the reload it was waiting for. Stalwart does
 not order reloads (each reads the stored settings, then activates what it built), so if that
 reload finishes after the provider's next one, its older settings stay active with no mark left,
-and no lease or lock in the provider can stop it. When a `Setting` reports that the server's
-settings cannot be reloaded, or the provider pod has stopped while it may have been writing, reload
-them yourself once the server has settled.
+and no lease or lock in the provider can stop it. A write it abandons the same way can land after
+a later reload: the provider keeps the mark and leaves the reload for a later reconcile, but if
+that reconcile finds the stored settings already matching the spec, it reloads and clears the mark
+before the write lands. The write then waits, stored but not active, until the provider sees the
+drift at a later reconcile and writes the spec again; any reload before that, such as one made in
+the web administration, activates it. When a `Setting` reports that the server's settings cannot
+be reloaded, that a request to the server failed, or the provider pod has stopped while it may have
+been writing, check the stored settings in the web administration, and reload them yourself once
+the server has settled.
 
 A reload activates every setting the server stores, whoever sends it. While a `Setting` still owes
 a reload, a reload for another `Setting`, or one from the web administration, therefore also

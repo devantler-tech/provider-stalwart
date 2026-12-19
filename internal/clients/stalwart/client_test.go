@@ -17,6 +17,9 @@ import (
 	"github.com/devantler-tech/provider-stalwart/internal/clients/stalwart/stalwarttest"
 )
 
+// cors is the property of Http that the tests change.
+const cors = "usePermissiveCors"
+
 func client(t *testing.T, url, key string) *stalwart.Client {
 	t.Helper()
 	c, err := stalwart.New(stalwart.Settings{ServerURL: url, AllowHTTP: true}, key)
@@ -75,14 +78,14 @@ func TestGetAndUpdateSingleton(t *testing.T) {
 	if _, ok := got["id"]; ok {
 		t.Error("GetSingleton kept the id")
 	}
-	if string(got["usePermissiveCors"]) != "false" {
-		t.Errorf("usePermissiveCors = %s, want false", got["usePermissiveCors"])
+	if string(got[cors]) != "false" {
+		t.Errorf("usePermissiveCors = %s, want false", got[cors])
 	}
 
-	if err := c.UpdateSingleton(ctx, "Http", map[string]any{"usePermissiveCors": true}); err != nil {
+	if err := c.UpdateSingleton(ctx, "Http", map[string]any{cors: true}); err != nil {
 		t.Fatalf("UpdateSingleton: %v", err)
 	}
-	if s.Singletons["Http"]["usePermissiveCors"] != true {
+	if s.Singletons["Http"][cors] != true {
 		t.Error("UpdateSingleton did not change the property")
 	}
 	if err := c.ReloadSettings(ctx); err != nil || s.Reloads != 1 {
@@ -93,10 +96,10 @@ func TestGetAndUpdateSingleton(t *testing.T) {
 func TestErrorsNeverQuoteTheServer(t *testing.T) {
 	s := stalwarttest.New()
 	defer s.Close()
-	s.Refuse = []string{"usePermissiveCors"}
+	s.Refuse = []string{cors}
 	ctx := context.Background()
 
-	err := client(t, s.URL, stalwarttest.Key).UpdateSingleton(ctx, "Http", map[string]any{"usePermissiveCors": true})
+	err := client(t, s.URL, stalwarttest.Key).UpdateSingleton(ctx, "Http", map[string]any{cors: true})
 	var se *stalwart.SetError
 	if !errors.As(err, &se) || se.Type != "validationFailed" || len(se.Properties) != 1 {
 		t.Fatalf("UpdateSingleton error = %v, want a validationFailed SetError", err)
@@ -193,11 +196,33 @@ func TestAnUndescribedRefusalIsNotASetError(t *testing.T) {
 				[]any{"x:Http/set", map[string]any{"notUpdated": map[string]any{"singleton": refusal}}, "c"},
 			}})
 		}))
-		err := client(t, srv.URL, stalwarttest.Key).UpdateSingleton(context.Background(), "Http", map[string]any{"usePermissiveCors": true})
+		err := client(t, srv.URL, stalwarttest.Key).UpdateSingleton(context.Background(), "Http", map[string]any{cors: true})
 		srv.Close()
 		var set *stalwart.SetError
 		if err == nil || errors.As(err, &set) {
 			t.Errorf("%s: UpdateSingleton error = %v, want a plain error", name, err)
+		}
+	}
+}
+
+// TestAnHTTPErrorTheServerFinishedIsAnAnswer: the controller reloads at once
+// after an AnswerError, so a status the server itself sent is one, while a
+// gateway's 502 or 504, after which the call may still run, is not.
+func TestAnHTTPErrorTheServerFinishedIsAnAnswer(t *testing.T) {
+	for status, want := range map[int]bool{
+		http.StatusInternalServerError: true,
+		http.StatusUnauthorized:        true,
+		http.StatusBadGateway:          false,
+		http.StatusGatewayTimeout:      false,
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "x", status)
+		}))
+		err := client(t, srv.URL, stalwarttest.Key).UpdateSingleton(context.Background(), "Http", map[string]any{cors: true})
+		srv.Close()
+		var answer *stalwart.AnswerError
+		if err == nil || errors.As(err, &answer) != want {
+			t.Errorf("HTTP %d: UpdateSingleton error = %v, want an AnswerError: %t", status, err, want)
 		}
 	}
 }

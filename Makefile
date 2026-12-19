@@ -36,6 +36,12 @@ GO111MODULE = on
 GOLANGCILINT_VERSION = 2.12.1
 -include build/makelib/golang.mk
 
+# The build submodule's go.clean, which make clean runs, empties the Go build,
+# test and module caches. By default other projects share those, so point it at
+# caches of this project's own, which it may empty.
+go.clean: export GOCACHE := $(CACHE_DIR)/go-build
+go.clean: export GOMODCACHE := $(CACHE_DIR)/go-mod
+
 # go.test.unit runs the tests a second time piped into tee, whose exit status
 # would hide a failure of that second run: its shell fails a pipeline when any
 # command in it fails.

@@ -120,7 +120,7 @@ defaults to off, so no informer brings other Secrets into its memory.
   decode with `UseNumber`, and `equal` compares every number exactly as a `big.Rat`, whatever its
   spelling (`exactNumber` refuses an exponent of more than three digits), so a plain integer within
   the signed 64-bit range neither matches a neighbour nor gets rounded when `merge` writes it back.
-  Kubernetes rounds larger integers and exponent forms before the provider sees them.
+  Kubernetes can round larger integers and exponent forms before the provider sees them.
   `TestRefusals` and `TestNumbersKeepTheirDigits` guard it.
 - **A write is reloaded, however late.** `set` marks `status.atProvider.reloadPending` and saves
   the mark through the Kubernetes API before it sends an update, and sends nothing when that save
@@ -151,12 +151,14 @@ defaults to off, so no informer brings other Secrets into its memory.
     update; after any other failed update the server may have stored it, so the mark stays. A
     `MethodError` is never a refusal: Stalwart writes the object before it clears its caches
     (`crates/jmap/src/registry/set.rs`), and a failure there is a method error. A complete answer
-    the client cannot use (undecodable, another call's, a refusal with no type, unconfirmed) is an
-    `AnswerError`. After a `MethodError` or an `AnswerError` the server finished the call, so
-    `failedUpdate` sends the owed reload at once; after a request that failed on the way it waits
-    for the next reconcile, as the write may still land.
-    `TestOnlyAnErrorThatStoredNothingIsARefusal`, `TestAMethodErrorAfterAStoredWriteStillReloads`
-    and `TestAnUndescribedRefusalIsNotASetError` guard it.
+    the client cannot use (undecodable, another call's, a refusal with no type, unconfirmed,
+    oversized, or a non-200 status with its body read) is an `AnswerError`; a body cut off on the
+    way and a gateway's 502 or 504 are not. After a `MethodError` or an `AnswerError` the server
+    finished the call, so `failedUpdate` sends the owed reload at once; after a request that failed
+    on the way it waits for the next reconcile, as the write may still land.
+    `TestOnlyAnErrorThatStoredNothingIsARefusal`, `TestAMethodErrorAfterAStoredWriteStillReloads`,
+    `TestAnUndescribedRefusalIsNotASetError` and `TestAnHTTPErrorTheServerFinishedIsAnAnswer` guard
+    it.
   - The managed reconciler puts the stored status back after `Create`, so `set` saves a mark it
     cleared itself; a failed save only costs one more reload.
 
@@ -172,10 +174,12 @@ defaults to off, so no informer brings other Secrets into its memory.
   replaces the whole value at the level where a `@type` differs, the other `Setting`'s keys in it
   included; the README says so), and two reloads cannot overlap:
   Stalwart builds a reload from the settings it reads when the reload starts, so a slow reload could
-  install an older snapshot after a newer one. The one gap is a reload the provider abandons while
-  the server still runs it, after the 30-second client timeout or when its pod stops (a rollout, a
-  restart, an eviction); Stalwart does not order reloads and the lease cannot fence a request the
-  server already accepted, so the README says to reload by hand after either. The lock is a
+  install an older snapshot after a newer one. The one gap is a reload or a write the provider
+  abandons while the server still runs it, after the 30-second client timeout or when its pod stops
+  (a rollout, a restart, an eviction); Stalwart does not order requests and the lease cannot fence
+  one the server already accepted. An abandoned write can land after a later reload that cleared
+  the mark, so it stays stored but inactive until the next reconcile sees the drift. The README
+  says to check and reload by hand after either. The lock is a
   one-slot channel, so a reconcile whose context ends while it waits gives up and sends nothing. It
   is per process: leader election, on by default with the lease released on stop, keeps one
   provider pod active, even during a rollout. It does not cover other writers, such as the web

@@ -224,13 +224,29 @@ func (c *Client) post(ctx context.Context, method string, args any) ([]byte, err
 		return nil, errors.New("the request to the Stalwart management API failed")
 	}
 	defer func() { _ = resp.Body.Close() }()
+	return read(resp)
+}
+
+// read returns the body of an answer. An answer the server finished but the
+// client cannot use is an AnswerError; an answer cut off on the way, or a
+// gateway's 502 or 504, which say the server never answered it, so the call
+// may still be running there, is a plain error.
+func read(resp *http.Response) ([]byte, error) {
 	if resp.StatusCode != http.StatusOK {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxResponse))
-		return nil, fmt.Errorf("the Stalwart management API answered HTTP %d", resp.StatusCode)
+		_, err := io.Copy(io.Discard, io.LimitReader(resp.Body, maxResponse))
+		reason := fmt.Sprintf("the Stalwart management API answered HTTP %d", resp.StatusCode)
+		gateway := resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusGatewayTimeout
+		if err != nil || gateway {
+			return nil, errors.New(reason)
+		}
+		return nil, &AnswerError{Reason: reason}
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
-	if err != nil || len(b) > maxResponse {
-		return nil, errors.New("the Stalwart management API sent an unreadable or oversized answer")
+	if err != nil {
+		return nil, errors.New("the Stalwart management API sent an unreadable answer")
+	}
+	if len(b) > maxResponse {
+		return nil, &AnswerError{Reason: "the Stalwart management API sent an oversized answer"}
 	}
 	return b, nil
 }
