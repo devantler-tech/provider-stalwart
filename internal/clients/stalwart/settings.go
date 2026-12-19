@@ -7,7 +7,6 @@ package stalwart
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"regexp"
 )
@@ -76,7 +75,8 @@ func (c *Client) UpdateSingleton(ctx context.Context, object string, properties 
 		return setError(e)
 	}
 	if _, ok := out.Updated[SingletonID]; !ok {
-		return fmt.Errorf("the Stalwart management API did not confirm the update of %s", object)
+		reason := fmt.Sprintf("the Stalwart management API did not confirm the update of %s", object)
+		return &AnswerError{Reason: reason}
 	}
 	return nil
 }
@@ -97,7 +97,7 @@ func (c *Client) ReloadSettings(ctx context.Context) error {
 		return setError(e)
 	}
 	if _, ok := out.Created[reloadID]; !ok {
-		return errors.New("the Stalwart management API did not confirm the settings reload")
+		return &AnswerError{Reason: "the Stalwart management API did not confirm the settings reload"}
 	}
 	return nil
 }

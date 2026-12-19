@@ -144,7 +144,10 @@ the server refuses the change, or a value cannot be read or compared, the owed r
 once, so neither can hold it up; that reload activates what the server stores, a change you have
 reverted included. A change the server refuses, naming why, stores nothing, so it does not make
 the provider reload. Any other error may come after the server stored the change, since Stalwart
-writes a setting before it clears its caches, so it keeps the reload owed. The provider
+writes a setting before it clears its caches, so it keeps the reload owed. When the server finished
+answering, with an error or with an answer the provider cannot read, the provider sends that reload
+at once; when the request failed on the way, the server may still be writing, so the reload waits
+for the next reconcile. The provider
 writes and reloads one `Setting` at a time, so two of its reloads overlap only when it abandons one
 the server may still be running: the client gives up after 30 seconds, and a provider pod that
 stops, in a rollout, a restart or an eviction, drops the reload it was waiting for. Stalwart does
@@ -246,7 +249,9 @@ all change:
 
    Wait until `WANT` is `0`, `SEEN` equals `GEN`, `PODS` is `<none>`, every revision but `$rev`
    is `Inactive`, and the last command lists no pod. Crossplane deletes the Deployment of an
-   inactive revision, and the pods of every revision carry the label the last command selects.
+   inactive revision, and the pods of every revision carry the label the last command selects:
+   Crossplane v2.0 to v2.5 do both. On a later release, check that its provider pods still carry
+   `pkg.crossplane.io/provider` with the `Provider`'s name before you rely on that command.
 
 2. Make sure the old server owes no reload. A mark does not say which server it is owed by, so
    after the move the provider would reload only the new one. With no pod left, nothing changes

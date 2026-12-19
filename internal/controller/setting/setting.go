@@ -312,15 +312,18 @@ func refused(err error) bool {
 	return errors.As(err, &set)
 }
 
-// answered reports whether the server answered a write with an error, rather
-// than the request failing on the way. A method error does not say the write
-// was not stored: Stalwart writes the object and only then clears its caches
-// (crates/jmap/src/registry/set.rs), and a failure there is a method error,
-// as is an answer the client cannot parse. So set keeps the reload owed after
-// one, and sends it at once, as after any answer.
+// answered reports whether the server finished answering a write, with an
+// error or with an answer the client cannot use (an AnswerError), rather than
+// the request failing on the way. Neither says the write was not stored:
+// Stalwart writes the object and only then clears its caches
+// (crates/jmap/src/registry/set.rs), and a failure there is a method error.
+// So set keeps the reload owed after one, and sends it at once. After a
+// request that failed on the way, a write the server is still running could
+// land after the reload, so the reload waits for the next reconcile.
 func answered(err error) bool {
 	var method *stalwart.MethodError
-	return refused(err) || errors.As(err, &method)
+	var answer *stalwart.AnswerError
+	return refused(err) || errors.As(err, &method) || errors.As(err, &answer)
 }
 
 // desired decodes the spec's value, which must be an object of properties.

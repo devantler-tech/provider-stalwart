@@ -169,6 +169,16 @@ func (e *SetError) Error() string {
 	return fmt.Sprintf("the Stalwart management API refused the change: %s (%s)", e.Type, strings.Join(e.Properties, ", "))
 }
 
+// An AnswerError is a complete answer from the server that the client cannot
+// use: one it cannot decode, an answer to another call, a refusal with no
+// type, or one that neither confirms nor refuses the change. The server has
+// finished the call, so it may have stored the change.
+type AnswerError struct {
+	Reason string
+}
+
+func (e *AnswerError) Error() string { return e.Reason }
+
 // call sends one JMAP method call and decodes its arguments into out. Errors
 // never hold the URL, the key or the response body.
 func (c *Client) call(ctx context.Context, method string, args, out any) error {
@@ -176,7 +186,14 @@ func (c *Client) call(ctx context.Context, method string, args, out any) error {
 	if err != nil {
 		return err
 	}
-	return decode(b, method, out)
+	if err := decode(b, method, out); err != nil {
+		var m *MethodError
+		if errors.As(err, &m) {
+			return err
+		}
+		return &AnswerError{Reason: err.Error()}
+	}
+	return nil
 }
 
 // post sends one JMAP method call, tagged "c", and returns the answer's body.
@@ -245,7 +262,7 @@ func decode(b []byte, method string, out any) error {
 }
 
 // setError turns the server's refusal of one object into a SetError. A
-// refusal it cannot read, or one with no type, is a plain error instead: only
+// refusal it cannot read, or one with no type, is an AnswerError instead: only
 // a SetError tells the controller that the server stored nothing.
 func setError(raw json.RawMessage) error {
 	var e struct {
@@ -253,7 +270,7 @@ func setError(raw json.RawMessage) error {
 		Properties []string `json:"properties"`
 	}
 	if json.Unmarshal(raw, &e) != nil || e.Type == "" {
-		return errors.New("the Stalwart management API sent a refusal it did not describe")
+		return &AnswerError{Reason: "the Stalwart management API sent a refusal it did not describe"}
 	}
 	return &SetError{Type: e.Type, Properties: e.Properties}
 }

@@ -150,10 +150,13 @@ defaults to off, so no informer brings other Secrets into its memory.
   - A refusal (a `SetError` with a type: the server stored nothing) clears the mark of the new
     update; after any other failed update the server may have stored it, so the mark stays. A
     `MethodError` is never a refusal: Stalwart writes the object before it clears its caches
-    (`crates/jmap/src/registry/set.rs`), and a failure there is a method error. The client makes a
-    refusal with no readable type a plain error. `TestOnlyAnErrorThatStoredNothingIsARefusal`,
-    `TestAMethodErrorAfterAStoredWriteStillReloads` and `TestAnUndescribedRefusalIsNotASetError`
-    guard it.
+    (`crates/jmap/src/registry/set.rs`), and a failure there is a method error. A complete answer
+    the client cannot use (undecodable, another call's, a refusal with no type, unconfirmed) is an
+    `AnswerError`. After a `MethodError` or an `AnswerError` the server finished the call, so
+    `failedUpdate` sends the owed reload at once; after a request that failed on the way it waits
+    for the next reconcile, as the write may still land.
+    `TestOnlyAnErrorThatStoredNothingIsARefusal`, `TestAMethodErrorAfterAStoredWriteStillReloads`
+    and `TestAnUndescribedRefusalIsNotASetError` guard it.
   - The managed reconciler puts the stored status back after `Create`, so `set` saves a mark it
     cleared itself; a failed save only costs one more reload.
 

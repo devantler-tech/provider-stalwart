@@ -32,6 +32,9 @@ type Server struct {
 	// with a method error of this type, as Stalwart does when a step after its
 	// write fails.
 	FailAfterSet string
+	// GarbleAfterSet makes a /set store its update and then answer with
+	// arguments the client cannot decode.
+	GarbleAfterSet bool
 	// FailReload makes every ReloadSettings action fail.
 	FailReload bool
 	// Reloads counts the ReloadSettings actions.
@@ -183,6 +186,9 @@ func (s *Server) set(method string, args map[string]json.RawMessage, props map[s
 	}
 	if s.FailAfterSet != "" && len(updated) > 0 {
 		return methodError(s.FailAfterSet)
+	}
+	if s.GarbleAfterSet && len(updated) > 0 {
+		return method, "garbled"
 	}
 	return method, map[string]any{"updated": updated, "notUpdated": notUpdated}
 }

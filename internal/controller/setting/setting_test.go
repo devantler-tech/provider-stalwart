@@ -665,18 +665,24 @@ func TestANestedVariantReplacesOnlyItsObject(t *testing.T) {
 
 // TestAMethodErrorAfterAStoredWriteStillReloads: Stalwart can answer a /set
 // with a method error after it stored the update (it fails while clearing its
-// caches), so the provider must keep the reload owed and send it.
+// caches), or with an answer the client cannot use, so the provider must keep
+// the reload owed and send it at once.
 func TestAMethodErrorAfterAStoredWriteStillReloads(t *testing.T) {
-	srv, c := controllertest.Client(t)
-	srv.FailAfterSet = "serverFail"
-	cr := setting("Http", `{"usePermissiveCors": true}`, true)
-	if _, err := ext(c).Update(context.Background(), cr); err == nil {
-		t.Fatal("Update reported success after a method error")
-	}
-	if got := srv.Singletons["Http"]["usePermissiveCors"]; got != true {
-		t.Fatalf("usePermissiveCors = %v; the fake did not store the update", got)
-	}
-	if srv.Reloads != 1 || cr.Status.AtProvider.ReloadPending {
-		t.Errorf("reloads %d, pending %t; want 1, false: the stored change was left inactive", srv.Reloads, cr.Status.AtProvider.ReloadPending)
+	for name, garble := range map[string]func(*stalwarttest.Server){
+		"a method error":     func(s *stalwarttest.Server) { s.FailAfterSet = "serverFail" },
+		"an unusable answer": func(s *stalwarttest.Server) { s.GarbleAfterSet = true },
+	} {
+		srv, c := controllertest.Client(t)
+		garble(srv)
+		cr := setting("Http", `{"usePermissiveCors": true}`, true)
+		if _, err := ext(c).Update(context.Background(), cr); err == nil {
+			t.Fatalf("%s: Update reported success", name)
+		}
+		if got := srv.Singletons["Http"]["usePermissiveCors"]; got != true {
+			t.Fatalf("%s: usePermissiveCors = %v; the fake did not store the update", name, got)
+		}
+		if srv.Reloads != 1 || cr.Status.AtProvider.ReloadPending {
+			t.Errorf("%s: reloads %d, pending %t; want 1, false: the stored change was left inactive", name, srv.Reloads, cr.Status.AtProvider.ReloadPending)
+		}
 	}
 }
