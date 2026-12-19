@@ -99,6 +99,12 @@ grant write on `ProviderConfig`s only to whoever may use every Secret in that na
 writes the `Setting`s. A `ClusterProviderConfig` can name a Secret in any namespace the provider
 may read, so let only cluster admins write `ClusterProviderConfig`s.
 
+The provider stops using a config as soon as you delete it, even while its usages keep it present,
+so a `Setting` that still owes a reload through it can no longer send it. Before you delete a
+config, check that no `Setting` that uses it has `status.atProvider.reloadPending` set, or point
+those `Setting`s at another config for the same server; otherwise reload the server's settings
+yourself. Deleting the `Setting` does not send the reload.
+
 ## Use
 
 The examples live in the namespace `mail`, the one the example `ClusterProviderConfig` allows. Start
@@ -207,8 +213,9 @@ the annotation.
 
 Deleting a `Setting` changes nothing in Stalwart: the singleton keeps its last values, because a
 singleton cannot be deleted. Its deletion never waits on the server, so it finishes even when the
-server, the provider config or the key is gone. To restore a default, set it explicitly before you
-delete the resource.
+server, the provider config or the key is gone. To restore a default, set it explicitly and wait
+until the `Setting` is up to date again, with no reload pending, before you take its write access
+away or delete it: otherwise the provider may never write the default.
 
 The provider forgets a reload it still owes when its `Setting` is deleted. Before you delete a
 `Setting`, take its write access away as described above: make it Observe-only, wait until the

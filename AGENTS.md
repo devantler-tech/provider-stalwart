@@ -238,7 +238,9 @@ make lint                # golangci-lint, 0 issues
 publishes on release. `make local-deploy` installs it into Crossplane on a kind cluster and requires
 the provider's pod to stay Ready, with no restart, for 30 seconds. Every local build has the same
 package reference, so Crossplane may keep the CRDs it installed first: after changing an API, run
-`make controlplane.down` before `make local-deploy`. Separately,
+`make controlplane.down` before `make local-deploy`. When tags exist but none is reachable from
+`HEAD`, the build names the package after a bare commit hash, which its local cache cannot match:
+pass a version, as in `make local-deploy VERSION=v0.0.0-dev`. Separately,
 `hack/validate-examples.sh` dry-runs `examples/` against a disposable cluster; CI runs both. No test
 ever contacts a real Stalwart server.
 
