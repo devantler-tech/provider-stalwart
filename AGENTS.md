@@ -131,9 +131,10 @@ defaults to off, so no informer brings other Secrets into its memory.
     name). When the management policies allow a method that sends the reload, it reads nothing:
     the reconcile has one deadline, and a slow read would leave `set` no time for the reload
     (`TestAnOwedReloadThatCanBeSentSkipsTheRead`). Otherwise, as for an Observe-only `Setting`, it
-    still reads, lists the differing properties and reports a read error. For a `Setting` with an external name
-    that method is `Update`: the managed reconciler calls `Create` only for a missing resource. For
-    one without, it calls `Create` when allowed and otherwise goes on to `Update`, so either counts.
+    still reads, lists the differing properties and reports a read error. For a `Setting` with an
+    external name that method is `Update`: the managed reconciler calls `Create` only for a missing
+    resource. For one without, it calls `Create` when allowed and otherwise goes on to `Update`, so
+    either counts.
   - An Observe-only `Setting` never sends a reload it owes, by design: Observe stays read-only. The
     README says to change the policies first, wait until the `Synced` condition's
     `observedGeneration` equals `metadata.generation` (the managed reconciler stamps it on every
