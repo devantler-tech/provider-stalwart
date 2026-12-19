@@ -255,11 +255,12 @@ func (e *external) write(ctx context.Context, cr *v1alpha1.Setting) error {
 		}
 		owed := cr.Status.AtProvider.ReloadPending
 		cr.Status.AtProvider.ReloadPending = true
-		if err := e.saveLeavingTime(ctx, cr, owed); err != nil {
-			// Nothing new is written, but a reload an earlier write owes
-			// is still sent.
+		if err := e.save(ctx, cr); err != nil {
+			// Nothing new is written. A reload an earlier write owes waits
+			// too: the stored value is known to differ from the spec, and
+			// a reload would activate it, even a value the spec withdrew.
 			cr.Status.AtProvider.ReloadPending = owed
-			return errors.Join(errors.Wrapf(err, errSave, p.Object), e.reload(ctx, cr))
+			return errors.Wrapf(err, errSave, p.Object)
 		}
 		stored = true
 		if err := e.client.UpdateSingleton(ctx, p.Object, update); err != nil {
@@ -291,13 +292,6 @@ func (e *external) readLeavingTime(ctx context.Context, cr *v1alpha1.Setting) (w
 	ctx, cancel := leavingTime(ctx, cr.Status.AtProvider.ReloadPending)
 	defer cancel()
 	return e.read(ctx, cr)
-}
-
-// saveLeavingTime saves the status, cut short while a reload is owed.
-func (e *external) saveLeavingTime(ctx context.Context, cr *v1alpha1.Setting, owed bool) error {
-	ctx, cancel := leavingTime(ctx, owed)
-	defer cancel()
-	return e.save(ctx, cr)
 }
 
 // mayWrite reports whether the managed reconciler will call a method that

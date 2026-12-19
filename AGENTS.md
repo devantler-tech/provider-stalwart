@@ -131,16 +131,18 @@ defaults to off, so no informer brings other Secrets into its memory.
   `TestRefusals` and `TestNumbersKeepTheirDigits` guard it.
 - **A write is reloaded, however late.** `set` marks `status.atProvider.reloadPending` and saves
   the mark through the Kubernetes API before it sends an update, and writes nothing new when that
-  save fails (a reload already owed is still sent:
-  `TestAnOwedReloadIsSentWhenTheNewMarkCannotBeSaved`), so the mark survives a crash at any point.
-  Only a successful `ReloadSettings` clears it.
+  save fails, so the mark survives a crash at any point. A reload already owed then waits for the
+  next reconcile too. This is deliberate: the save is only tried when the stored value differs
+  from the spec, so a reload there would activate a value the spec no longer wants, such as one
+  it withdrew, while waiting only delays the earlier change
+  (`TestAnOwedReloadWaitsWhenTheNewMarkCannotBeSaved`). Only a successful `ReloadSettings` clears
+  the mark.
   - While it is set, `Observe` reports the `Setting` out of date (or missing, without an external
     name). When the management policies allow a method that sends the reload, it reads nothing:
     the reconcile has one deadline, and a slow read would leave `set` no time for the reload
-    (`TestAnOwedReloadThatCanBeSentSkipsTheRead`). For the same reason `write` cuts its own read,
-    and the status save before a new write, short by `reloadReserve` while a reload is owed
-    (`TestAReadThatStallsLeavesTimeForAnOwedReload`,
-    `TestASaveThatStallsLeavesTimeForAnOwedReload`). Otherwise, as for an Observe-only `Setting`,
+    (`TestAnOwedReloadThatCanBeSentSkipsTheRead`). For the same reason `write` cuts its own read
+    short by `reloadReserve` while a reload is owed
+    (`TestAReadThatStallsLeavesTimeForAnOwedReload`). Otherwise, as for an Observe-only `Setting`,
     it still reads, lists the differing properties and reports a read error. For a `Setting` with an
     external name that method is `Update`: the managed reconciler calls `Create` only for a missing
     resource. For one without, it calls `Create` when allowed and otherwise goes on to `Update`, so

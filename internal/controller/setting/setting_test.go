@@ -412,16 +412,18 @@ func TestNothingIsWrittenWhenTheMarkCannotBeSaved(t *testing.T) {
 	}
 }
 
-// TestAnOwedReloadIsSentWhenTheNewMarkCannotBeSaved: a failed save stops the
-// new write, not the reload an earlier write still owes.
-func TestAnOwedReloadIsSentWhenTheNewMarkCannotBeSaved(t *testing.T) {
+// TestAnOwedReloadWaitsWhenTheNewMarkCannotBeSaved: the save is only tried
+// when the stored value differs from the spec, so a reload then would
+// activate a value the spec no longer wants, such as one it withdrew. The
+// mark stays, and the next reconcile writes the spec before it reloads.
+func TestAnOwedReloadWaitsWhenTheNewMarkCannotBeSaved(t *testing.T) {
 	srv, c := controllertest.Client(t)
 	cr := setting("Http", `{"usePermissiveCors": true}`, true)
 	cr.Status.AtProvider.ReloadPending = true
 	fail := func(context.Context, *v1alpha1.Setting) error { return errors.New("conflict") }
 	_, err := NewExternal(c, fail).Update(context.Background(), cr)
-	if err == nil || slices.Contains(srv.Calls, "x:Http/set") || srv.Reloads != 1 {
-		t.Errorf("Update = %v, calls %v, reloads %d; want an error, no write and the owed reload", err, srv.Calls, srv.Reloads)
+	if err == nil || slices.Contains(srv.Calls, "x:Http/set") || srv.Reloads != 0 || !cr.Status.AtProvider.ReloadPending {
+		t.Errorf("Update = %v, calls %v, reloads %d, pending %t; want an error, no write, no reload and the mark kept", err, srv.Calls, srv.Reloads, cr.Status.AtProvider.ReloadPending)
 	}
 }
 
@@ -732,28 +734,5 @@ func TestAReadThatStallsLeavesTimeForAnOwedReload(t *testing.T) {
 	}
 	if srv.Reloads != 1 || cr.Status.AtProvider.ReloadPending {
 		t.Errorf("reloads %d, pending %t; want 1, false: the read used the whole deadline", srv.Reloads, cr.Status.AtProvider.ReloadPending)
-	}
-}
-
-// TestASaveThatStallsLeavesTimeForAnOwedReload: the save before a new write
-// is cut short like the read, so an earlier write's reload is still sent.
-func TestASaveThatStallsLeavesTimeForAnOwedReload(t *testing.T) {
-	old := reloadReserve
-	reloadReserve = 400 * time.Millisecond
-	defer func() { reloadReserve = old }()
-	srv, c := controllertest.Client(t)
-	cr := setting("Http", `{"usePermissiveCors": true}`, true)
-	cr.Status.AtProvider.ReloadPending = true
-	stall := func(ctx context.Context, _ *v1alpha1.Setting) error {
-		<-ctx.Done()
-		return ctx.Err()
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-	defer cancel()
-	if _, err := NewExternal(c, stall).Update(ctx, cr); err == nil {
-		t.Fatal("Update reported success after a save that stalled")
-	}
-	if slices.Contains(srv.Calls, "x:Http/set") || srv.Reloads != 1 {
-		t.Errorf("calls %v, reloads %d; want no write and the owed reload", srv.Calls, srv.Reloads)
 	}
 }
