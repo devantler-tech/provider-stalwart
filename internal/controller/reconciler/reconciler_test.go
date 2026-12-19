@@ -100,6 +100,11 @@ func newScheme(t *testing.T) *runtime.Scheme {
 func TestNewClient(t *testing.T) {
 	notSecret := cpc(mrNamespace)
 	notSecret.Spec.Credentials.Source = xpv2.CredentialsSourceEnvironment
+	// The fake client keeps an object that is being deleted only with a finalizer.
+	now := metav1.Now()
+	goneCPC, gonePC := cpc(mrNamespace), pc(mrNamespace)
+	goneCPC.DeletionTimestamp, goneCPC.Finalizers = &now, []string{"in-use"}
+	gonePC.DeletionTimestamp, gonePC.Finalizers = &now, []string{"in-use"}
 	cases := map[string]struct {
 		objs      []client.Object
 		mg        *v1alpha1.Setting
@@ -137,6 +142,16 @@ func TestNewClient(t *testing.T) {
 			objs:    []client.Object{keySecret("crossplane-system", "api-key", stalwarttest.Key), cpc()},
 			mg:      setting(mrNamespace, v1alpha1.ClusterProviderConfigKind),
 			wantErr: "is not in spec.allowedNamespaces",
+		},
+		"ClusterProviderConfigBeingDeleted": {
+			objs:    []client.Object{keySecret("crossplane-system", "api-key", stalwarttest.Key), goneCPC},
+			mg:      setting(mrNamespace, v1alpha1.ClusterProviderConfigKind),
+			wantErr: "the provider config is being deleted",
+		},
+		"ProviderConfigBeingDeleted": {
+			objs:    []client.Object{keySecret(mrNamespace, "api-key", stalwarttest.Key), gonePC},
+			mg:      setting(mrNamespace, v1alpha1.ProviderConfigKind),
+			wantErr: "the provider config is being deleted",
 		},
 		"NoProviderConfigRef": {
 			mg:      setting(mrNamespace, ""),

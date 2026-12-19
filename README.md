@@ -287,7 +287,9 @@ all change:
    key in every Secret that a config names. Delete a config that has no
    key for the new server, together with the `Setting`s that use it, with
    `kubectl delete --wait=false`: the stopped provider cannot remove their finalizers yet, so a
-   delete that waits never returns. These commands list the configs:
+   delete that waits never returns. The provider refuses a config that is being deleted
+   before it reads the key, so no `Setting`, old or new, uses that key again once the delete is
+   recorded. These commands list the configs:
 
    ```sh
    kubectl get clusterproviderconfigs.stalwart.m.crossplane.io

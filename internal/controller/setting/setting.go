@@ -16,6 +16,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/controller"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
@@ -242,7 +243,7 @@ func (e *external) write(ctx context.Context, cr *v1alpha1.Setting) error {
 			_ = e.save(ctx, cr)
 		}
 	}()
-	want, live, err := e.read(ctx, cr)
+	want, live, err := e.readLeavingTime(ctx, cr)
 	if err != nil {
 		return errors.Join(err, e.reload(ctx, cr))
 	}
@@ -267,6 +268,21 @@ func (e *external) write(ctx context.Context, cr *v1alpha1.Setting) error {
 	}
 	cr.Status.AtProvider = v1alpha1.SettingObservation{}
 	return nil
+}
+
+// reloadReserve is the part of a reconcile's deadline that write keeps for a
+// reload cr already owes: its read gives up that much earlier, so that a read
+// the server does not answer leaves time to send the reload.
+var reloadReserve = 15 * time.Second
+
+// readLeavingTime is read, cut short by reloadReserve while a reload is owed.
+func (e *external) readLeavingTime(ctx context.Context, cr *v1alpha1.Setting) (want, live map[string]any, err error) {
+	if d, ok := ctx.Deadline(); ok && cr.Status.AtProvider.ReloadPending {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, d.Add(-reloadReserve))
+		defer cancel()
+	}
+	return e.read(ctx, cr)
 }
 
 // mayWrite reports whether the managed reconciler will call a method that

@@ -37,6 +37,7 @@ const (
 	errNoProviderConfig = "no providerConfigRef is set"
 	errDeleting         = "the managed resource is being deleted"
 	errKind             = "providerConfigRef.kind must be ProviderConfig or ClusterProviderConfig"
+	errConfigDeleting   = "the provider config is being deleted: its API key is no longer used"
 	errGetPC            = "cannot get ProviderConfig"
 	errGetCPC           = "cannot get ClusterProviderConfig"
 	errNotAllowed       = "namespace %q is not in spec.allowedNamespaces of ClusterProviderConfig %q: managed resources here could change every setting its API key may change"
@@ -86,7 +87,9 @@ func NewClient(ctx context.Context, kube client.Client, usage Tracker, s stalwar
 }
 
 // keyRefOf returns where the API key of the provider config that mg
-// references is, once it has checked that mg may use that config.
+// references is, once it has checked that mg may use that config. A config
+// that is being deleted is refused: deleting one must stop the use of its key
+// at once, also for a managed resource that starts to name it afterwards.
 func keyRefOf(ctx context.Context, kube client.Client, mg resource.ModernManaged) (keyRef, error) {
 	ref := mg.GetProviderConfigReference()
 	if ref == nil {
@@ -94,33 +97,47 @@ func keyRefOf(ctx context.Context, kube client.Client, mg resource.ModernManaged
 	}
 	switch ref.Kind {
 	case apisv1alpha1.ProviderConfigKind:
-		pc := &apisv1alpha1.ProviderConfig{}
-		if err := kube.Get(ctx, types.NamespacedName{Namespace: mg.GetNamespace(), Name: ref.Name}, pc); err != nil {
-			return keyRef{}, errors.Wrap(err, errGetPC)
-		}
-		cd := pc.Spec.Credentials
-		if cd.Source != xpv2.CredentialsSourceSecret {
-			return keyRef{}, errors.New(errNotSecret)
-		}
-		// The Secret is always the ProviderConfig's neighbour: a
-		// ProviderConfig cannot read a key from another namespace.
-		return keyRef{namespace: pc.GetNamespace(), name: cd.SecretRef.Name, key: cd.SecretRef.Key}, nil
+		return namespacedKeyRef(ctx, kube, mg, ref.Name)
 	case apisv1alpha1.ClusterProviderConfigKind:
-		cpc := &apisv1alpha1.ClusterProviderConfig{}
-		if err := kube.Get(ctx, types.NamespacedName{Name: ref.Name}, cpc); err != nil {
-			return keyRef{}, errors.Wrap(err, errGetCPC)
-		}
-		if !slices.Contains(cpc.Spec.AllowedNamespaces, mg.GetNamespace()) {
-			return keyRef{}, errors.Errorf(errNotAllowed, mg.GetNamespace(), cpc.GetName())
-		}
-		cd := cpc.Spec.Credentials
-		if cd.Source != xpv2.CredentialsSourceSecret {
-			return keyRef{}, errors.New(errNotSecret)
-		}
-		return keyRef{namespace: cd.SecretRef.Namespace, name: cd.SecretRef.Name, key: cd.SecretRef.Key}, nil
+		return clusterKeyRef(ctx, kube, mg, ref.Name)
 	default:
 		return keyRef{}, errors.New(errKind)
 	}
+}
+
+func namespacedKeyRef(ctx context.Context, kube client.Client, mg resource.ModernManaged, name string) (keyRef, error) {
+	pc := &apisv1alpha1.ProviderConfig{}
+	if err := kube.Get(ctx, types.NamespacedName{Namespace: mg.GetNamespace(), Name: name}, pc); err != nil {
+		return keyRef{}, errors.Wrap(err, errGetPC)
+	}
+	if !pc.GetDeletionTimestamp().IsZero() {
+		return keyRef{}, errors.New(errConfigDeleting)
+	}
+	cd := pc.Spec.Credentials
+	if cd.Source != xpv2.CredentialsSourceSecret {
+		return keyRef{}, errors.New(errNotSecret)
+	}
+	// The Secret is always the ProviderConfig's neighbour: a
+	// ProviderConfig cannot read a key from another namespace.
+	return keyRef{namespace: pc.GetNamespace(), name: cd.SecretRef.Name, key: cd.SecretRef.Key}, nil
+}
+
+func clusterKeyRef(ctx context.Context, kube client.Client, mg resource.ModernManaged, name string) (keyRef, error) {
+	cpc := &apisv1alpha1.ClusterProviderConfig{}
+	if err := kube.Get(ctx, types.NamespacedName{Name: name}, cpc); err != nil {
+		return keyRef{}, errors.Wrap(err, errGetCPC)
+	}
+	if !cpc.GetDeletionTimestamp().IsZero() {
+		return keyRef{}, errors.New(errConfigDeleting)
+	}
+	if !slices.Contains(cpc.Spec.AllowedNamespaces, mg.GetNamespace()) {
+		return keyRef{}, errors.Errorf(errNotAllowed, mg.GetNamespace(), cpc.GetName())
+	}
+	cd := cpc.Spec.Credentials
+	if cd.Source != xpv2.CredentialsSourceSecret {
+		return keyRef{}, errors.New(errNotSecret)
+	}
+	return keyRef{namespace: cd.SecretRef.Namespace, name: cd.SecretRef.Name, key: cd.SecretRef.Key}, nil
 }
 
 // A Connector produces the external client of one managed resource kind.

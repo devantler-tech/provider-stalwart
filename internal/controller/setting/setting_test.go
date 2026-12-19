@@ -700,3 +700,24 @@ func TestAnOwedReloadThatCanBeSentSkipsTheRead(t *testing.T) {
 		t.Errorf("Observe = %+v, %v after calls %v; want out of date, with no call", obs, err, srv.Calls)
 	}
 }
+
+// TestAReadThatStallsLeavesTimeForAnOwedReload: the read and the reload share
+// the reconcile's deadline, so while a reload is owed the read gives up early
+// enough for the reload to be sent.
+func TestAReadThatStallsLeavesTimeForAnOwedReload(t *testing.T) {
+	old := reloadReserve
+	reloadReserve = 400 * time.Millisecond
+	defer func() { reloadReserve = old }()
+	srv, c := controllertest.Client(t)
+	srv.BeforeGetAnswer = func() { time.Sleep(700 * time.Millisecond) }
+	cr := setting("Http", `{"usePermissiveCors": true}`, true)
+	cr.Status.AtProvider.ReloadPending = true
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	if _, err := ext(c).Update(ctx, cr); err == nil {
+		t.Fatal("Update reported success after a read that stalled")
+	}
+	if srv.Reloads != 1 || cr.Status.AtProvider.ReloadPending {
+		t.Errorf("reloads %d, pending %t; want 1, false: the read used the whole deadline", srv.Reloads, cr.Status.AtProvider.ReloadPending)
+	}
+}

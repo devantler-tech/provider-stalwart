@@ -82,9 +82,11 @@ defaults to off, so no informer brings other Secrets into its memory.
 - **Namespaces not in `spec.allowedNamespaces` are refused before anything else.** `NewClient`
   (`internal/controller/reconciler/reconciler.go`) checks the allow-list before tracking usage,
   reading the Secret or calling Stalwart. `TestNewClient` and `TestConnectRefusesBeforeAnyCall`
-  guard it. A `ProviderConfig` is only looked up in the managed resource's own namespace, and its
-  Secret in the `ProviderConfig`'s. The provider sends whatever value a config names as the bearer
-  token, so a config writer chooses which Secret value reaches the server; the README says to grant
+  guard it. A config that is being deleted is refused the same way, so deleting one stops the use
+  of its key at once, also for a `Setting` that names it afterwards. A `ProviderConfig` is only
+  looked up in the managed resource's own namespace, and its Secret in the `ProviderConfig`'s.
+  The provider sends whatever value a config names as the bearer token, so a config writer
+  chooses which Secret value reaches the server; the README says to grant
   `ProviderConfig` writes only to whoever may use every Secret in the namespace, and
   `ClusterProviderConfig` writes only to cluster admins.
 - **The URL and the keys change separately.** `--server-url` is one flag for every config, and each
@@ -130,8 +132,10 @@ defaults to off, so no informer brings other Secrets into its memory.
   - While it is set, `Observe` reports the `Setting` out of date (or missing, without an external
     name). When the management policies allow a method that sends the reload, it reads nothing:
     the reconcile has one deadline, and a slow read would leave `set` no time for the reload
-    (`TestAnOwedReloadThatCanBeSentSkipsTheRead`). Otherwise, as for an Observe-only `Setting`, it
-    still reads, lists the differing properties and reports a read error. For a `Setting` with an
+    (`TestAnOwedReloadThatCanBeSentSkipsTheRead`). For the same reason `write` cuts its own read
+    short by `reloadReserve` while a reload is owed
+    (`TestAReadThatStallsLeavesTimeForAnOwedReload`). Otherwise, as for an Observe-only `Setting`,
+    it still reads, lists the differing properties and reports a read error. For a `Setting` with an
     external name that method is `Update`: the managed reconciler calls `Create` only for a missing
     resource. For one without, it calls `Create` when allowed and otherwise goes on to `Update`, so
     either counts.

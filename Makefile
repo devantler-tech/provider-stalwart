@@ -165,13 +165,14 @@ dev-clean: $(KIND) $(KUBECTL)
 # old pod running the old image. So local-deploy deletes the provider's pods
 # and checks the one the Deployment starts from the image just loaded.
 LOCAL_DRC_FILE := cluster/local/runtimeconfig.yaml
-PROVIDER_POD := -n crossplane-system pod -l pkg.crossplane.io/provider=$(PROJECT_NAME)
+CROSSPLANE_NAMESPACE ?= crossplane-system
+PROVIDER_POD := -n $(CROSSPLANE_NAMESPACE) pod -l pkg.crossplane.io/provider=$(PROJECT_NAME)
 
 local-deploy: build controlplane.up $(YQ)
 	@$(MAKE) local.xpkg.deploy.provider.$(PROJECT_NAME) DRC_FILE=$(LOCAL_DRC_FILE)
 	@$(INFO) running locally built provider
 	@$(KUBECTL) wait provider.pkg $(PROJECT_NAME) --for condition=Healthy --timeout 5m
-	@$(KUBECTL) -n crossplane-system wait --for=condition=Available deployment --all --timeout=5m
+	@$(KUBECTL) -n $(CROSSPLANE_NAMESPACE) wait --for=condition=Available deployment --all --timeout=5m
 	@$(KUBECTL) delete $(PROVIDER_POD) --wait=true >/dev/null
 	@for i in $$(seq 60); do \
 		[ -n "$$($(KUBECTL) get $(PROVIDER_POD) -o name)" ] && exit 0; sleep 5; \
@@ -181,7 +182,7 @@ local-deploy: build controlplane.up $(YQ)
 	@$(KUBECTL) wait $(PROVIDER_POD) --for=condition=Ready --timeout=10s
 	@restarts="$$($(KUBECTL) get $(PROVIDER_POD) -o jsonpath='{.items[*].status.containerStatuses[*].restartCount}')"; \
 		if [ -z "$$restarts" ] || echo "$$restarts" | grep -q '[1-9]'; then $(ERR) the provider restarted: "$$restarts"; false; fi
-	@holder="$$($(KUBECTL) -n crossplane-system get lease crossplane-leader-election-$(PROJECT_NAME) -o jsonpath='{.spec.holderIdentity}' 2>/dev/null)"; \
+	@holder="$$($(KUBECTL) -n $(CROSSPLANE_NAMESPACE) get lease crossplane-leader-election-$(PROJECT_NAME) -o jsonpath='{.spec.holderIdentity}' 2>/dev/null)"; \
 		pod="$$($(KUBECTL) get $(PROVIDER_POD) -o jsonpath='{.items[0].metadata.name}')"; \
 		if [ -z "$$pod" ] || [ "$${holder%_*}" != "$$pod" ]; then $(ERR) the provider pod does not hold the leader lease: "$$holder"; false; fi
 	@$(OK) running locally built provider
