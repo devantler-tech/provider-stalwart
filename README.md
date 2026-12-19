@@ -29,7 +29,8 @@ kubectl apply -f examples/install.yaml
 kubectl get providers.pkg.crossplane.io provider-stalwart
 ```
 
-The provider is ready when the second command shows `INSTALLED` and `HEALTHY` as `True`.
+The provider is ready when the second command shows `INSTALLED` and `HEALTHY` as `True` and its
+pod stays `Ready` without restarting.
 
 The provider sends its API keys to one server only: the one its required `--server-url` argument
 names, such as `https://mail.example.com`, which the example sets through a
@@ -188,12 +189,16 @@ new `metadata.generation`, `status.atProvider.differs` is empty and no reload is
 Observe-only `Setting` reports `Synced` without writing the old value back. If the spec already
 holds the old value, nothing changes its generation and the status may predate another writer's
 change. The status cannot show that it is fresh, and waiting proves nothing while the provider is
-stopped or failing, so check the value in Stalwart itself before you go on.
+stopped or failing, so check the value in Stalwart itself before you go on. Nor can
+these checks show an older reload that finished late, as described above: if a request failed or
+the provider pod stopped during the withdrawal, reload the settings yourself once the server has
+settled.
 `status.atProvider.differs` lists the names of the properties that differ, never their values.
 
 Several `Setting`s may manage different properties of one object, or different keys of one
-property. The provider writes one `Setting` at a time, so they never undo each other's change, as
-long as `Setting`s that share a property agree on its `@type` and on each `@type` nested inside it.
+property. One provider instance, which leader election ensures, writes one `Setting` at a time,
+so they never undo each other's change, as long as `Setting`s that share a property agree on its
+`@type` and on each `@type` nested inside it.
 A `Setting` that sets another `@type` replaces the whole value at that level, the property or the
 nested object, the other `Setting`'s keys in it included, so give a variant and the keys that
 depend on it to one `Setting`. An array is always written whole, with everything inside it, so
@@ -247,7 +252,9 @@ reload it also writes the `Setting`'s status to Kubernetes.
 
 Leader election is on by default (`--leader-election`), so only one provider pod writes and reloads
 at a time, even while a rollout runs an old and a new pod side by side. A stopping pod gives up the
-lease at once. Turn it off only to run the provider outside a cluster, as `make run` does.
+lease at once. Turn it off only to run the provider outside a cluster, as `make run` does, and
+stop every other provider instance for that server first: without the lease, two instances write
+side by side and can remove each other's keys.
 
 The provider reads a key Secret directly when it needs it and caches no Secrets, so no other Secret
 enters its memory; `--enable-secret-cache` turns on a cache of every Secret it may list. It logs no
