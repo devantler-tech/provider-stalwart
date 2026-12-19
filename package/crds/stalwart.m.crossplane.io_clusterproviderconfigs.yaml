@@ -172,6 +172,10 @@ spec:
         required:
         - spec
         type: object
+        x-kubernetes-validations:
+        - message: 'metadata.name must be at most 63 characters: the provider records
+            it in a label'
+          rule: self.metadata.name.size() <= 63
     served: true
     storage: true
     subresources:

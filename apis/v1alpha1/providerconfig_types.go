@@ -109,6 +109,7 @@ type ClusterProviderConfigSpec struct {
 // +kubebuilder:printcolumn:name="AGE",type="date",JSONPath=".metadata.creationTimestamp"
 // +kubebuilder:printcolumn:name="SECRET-NAME",type="string",JSONPath=".spec.credentials.secretRef.name",priority=1
 // +kubebuilder:resource:scope=Namespaced,categories={crossplane,provider,stalwart}
+// +kubebuilder:validation:XValidation:rule="self.metadata.name.size() <= 63",message="metadata.name must be at most 63 characters: the provider records it in a label"
 
 // A ProviderConfig configures how the Stalwart provider authenticates for
 // the managed resources of its own namespace: with the API key in a Secret
@@ -163,6 +164,7 @@ type ProviderConfigUsageList struct {
 // +kubebuilder:printcolumn:name="AGE",type="date",JSONPath=".metadata.creationTimestamp"
 // +kubebuilder:printcolumn:name="SECRET-NAME",type="string",JSONPath=".spec.credentials.secretRef.name",priority=1
 // +kubebuilder:resource:scope=Cluster,categories={crossplane,provider,stalwart}
+// +kubebuilder:validation:XValidation:rule="self.metadata.name.size() <= 63",message="metadata.name must be at most 63 characters: the provider records it in a label"
 
 // A ClusterProviderConfig configures how the Stalwart provider authenticates
 // for managed resources of the namespaces in spec.allowedNamespaces: with the

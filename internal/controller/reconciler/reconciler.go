@@ -38,6 +38,7 @@ const (
 	errDeleting         = "the managed resource is being deleted"
 	errKind             = "providerConfigRef.kind must be ProviderConfig or ClusterProviderConfig"
 	errConfigDeleting   = "the provider config is being deleted: its API key is no longer used"
+	errLongName         = "providerConfigRef.name must be at most 63 characters: the provider records it in a label"
 	errGetPC            = "cannot get ProviderConfig"
 	errGetCPC           = "cannot get ClusterProviderConfig"
 	errNotAllowed       = "namespace %q is not in spec.allowedNamespaces of ClusterProviderConfig %q: managed resources here could change every setting its API key may change"
@@ -88,6 +89,9 @@ func NewClient(ctx context.Context, configs client.Reader, kube client.Client, u
 	return c, errors.Wrap(err, errNewClient)
 }
 
+// maxConfigName is the longest value a Kubernetes label holds.
+const maxConfigName = 63
+
 // keyRefOf returns where the API key of the provider config that mg
 // references is, once it has checked that mg may use that config. A config
 // that is being deleted is refused: deleting one must stop the use of its key
@@ -96,6 +100,11 @@ func keyRefOf(ctx context.Context, kube client.Reader, mg resource.ModernManaged
 	ref := mg.GetProviderConfigReference()
 	if ref == nil {
 		return keyRef{}, errors.New(errNoProviderConfig)
+	}
+	// The usage tracker copies the name into a label, which holds at most
+	// 63 characters, so a longer one could never be tracked.
+	if len(ref.Name) > maxConfigName {
+		return keyRef{}, errors.New(errLongName)
 	}
 	switch ref.Kind {
 	case apisv1alpha1.ProviderConfigKind:

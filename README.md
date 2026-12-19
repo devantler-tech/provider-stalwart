@@ -83,7 +83,9 @@ may use it in `spec.allowedNamespaces`, and the provider refuses every other nam
 reads the key. List only namespaces that platform admins alone can write to. A reconcile that
 passed the list just before you narrowed it can still read the key after that, so when you narrow
 the list and also replace the key, put the new key in a Secret the old list never named, rather
-than in the old one. See
+than in the old one. Narrow the list first, or in the same update that changes `secretRef`: if
+you change `secretRef` first, the namespace you are about to remove can read the new key until
+you do. A config's name may be at most 63 characters, as the provider records it in a label. See
 [`examples/providerconfig/clusterproviderconfig.yaml`](examples/providerconfig/clusterproviderconfig.yaml)
 and [`secret.yaml`](examples/providerconfig/secret.yaml).
 

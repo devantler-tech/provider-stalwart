@@ -310,6 +310,17 @@ func TestValidation(t *testing.T) {
 			manifest: cpc + `allowedNamespaces: [a], serverUrl: "https://evil.example", credentials: {source: Secret, secretRef: {namespace: crossplane-system, name: stalwart, key: api-key}}}}`,
 			wantErr:  "spec.serverUrl: Invalid value: null: unknown field",
 		},
+		"ProviderConfigNameOf63": {
+			manifest: `{kind: ProviderConfig, metadata: {name: ` + strings.Repeat("a", 63) + `}, spec: {credentials: {source: Secret, secretRef: {name: stalwart, key: api-key}}}}`,
+		},
+		"ProviderConfigNameOf64": {
+			manifest: `{kind: ProviderConfig, metadata: {name: ` + strings.Repeat("a", 64) + `}, spec: {credentials: {source: Secret, secretRef: {name: stalwart, key: api-key}}}}`,
+			wantErr:  "metadata.name must be at most 63 characters",
+		},
+		"ClusterProviderConfigNameOf64": {
+			manifest: `{kind: ClusterProviderConfig, metadata: {name: ` + strings.Repeat("a", 64) + `}, spec: {allowedNamespaces: [a], credentials: {source: Secret, secretRef: {namespace: crossplane-system, name: stalwart, key: api-key}}}}`,
+			wantErr:  "metadata.name must be at most 63 characters",
+		},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

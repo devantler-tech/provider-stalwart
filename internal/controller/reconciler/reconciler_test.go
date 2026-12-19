@@ -350,3 +350,18 @@ func TestTheConfigIsReadUncached(t *testing.T) {
 		t.Errorf("NewClient() error = %v after %d usages; want the namespace refused before any", err, usage.tracked)
 	}
 }
+
+// TestAConfigNameTooLongForALabelIsRefused: the usage tracker copies the name
+// into a label, so a longer one is refused by name before anything is read.
+func TestAConfigNameTooLongForALabelIsRefused(t *testing.T) {
+	kube := fake.NewClientBuilder().WithScheme(newScheme(t)).Build()
+	for n, want := range map[int]string{63: "cannot get", 64: "providerConfigRef.name must be at most 63 characters"} {
+		cr := setting(mrNamespace, v1alpha1.ProviderConfigKind)
+		cr.SetProviderConfigReference(&xpv2.ProviderConfigReference{Kind: v1alpha1.ProviderConfigKind, Name: strings.Repeat("a", n)})
+		usage := &tracker{}
+		_, err := NewClient(context.Background(), kube, kube, usage, stalwart.Settings{ServerURL: "https://mail.example"}, cr)
+		if err == nil || !strings.Contains(err.Error(), want) || usage.tracked != 0 {
+			t.Errorf("a name of %d: NewClient() error = %v after %d usages; want one containing %q before any", n, err, usage.tracked, want)
+		}
+	}
+}
