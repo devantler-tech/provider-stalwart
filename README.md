@@ -185,7 +185,9 @@ activates that `Setting`'s stored change, even one you have since reverted in Gi
 in a `Setting` whose management policies let it write, and wait until the withdrawal is done before
 you change another one: its `Synced` condition is `True` with an `observedGeneration` equal to the
 new `metadata.generation`, `status.atProvider.differs` is empty and no reload is pending. An
-Observe-only `Setting` reports `Synced` without writing the old value back.
+Observe-only `Setting` reports `Synced` without writing the old value back. If the spec already
+holds the old value, nothing changes its generation and the status may predate another writer's
+change: wait for a full poll interval, or check the value in Stalwart itself, before you go on.
 `status.atProvider.differs` lists the names of the properties that differ, never their values.
 
 Several `Setting`s may manage different properties of one object, or different keys of one
@@ -221,11 +223,13 @@ the annotation.
 
 Deleting a `Setting` changes nothing in Stalwart: the singleton keeps its last values, because a
 singleton cannot be deleted. Its deletion never waits on the server, so it finishes even when the
-server, the provider config or the key is gone. To restore a default, set it explicitly and wait
-until the `Setting` is up to date for that change, before you take its write access away or delete
-it: its `Synced` condition is `True` with an `observedGeneration` equal to the new
-`metadata.generation`, and no reload is pending. An older status can still say up to date, and
-then the provider may never write the default.
+server, the provider config or the key is gone. To restore a default, set it explicitly in a
+`Setting` whose management policies let it write, and wait until the `Setting` is up to date for
+that change before you take its write access away or delete it: its `Synced` condition is `True`
+with an `observedGeneration` equal to the new `metadata.generation`, `status.atProvider.differs`
+is empty and no reload is pending. An older status can still say up to date, and then the
+provider may never write the default; when the spec already held the default, wait for a full
+poll interval or check the value in Stalwart itself, as for a withdrawal.
 
 The provider forgets a reload it still owes when its `Setting` is deleted. Before you delete a
 `Setting`, take its write access away as described above: make it Observe-only, wait until the
