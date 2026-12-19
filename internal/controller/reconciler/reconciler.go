@@ -64,8 +64,10 @@ type keyRef struct {
 // these managed resources can change every setting the key may change, so it
 // refuses, before reading the key and before recording any usage, a
 // managed resource whose namespace the ClusterProviderConfig does not allow.
-func NewClient(ctx context.Context, kube client.Client, usage Tracker, s stalwart.Settings, mg resource.ModernManaged) (*stalwart.Client, error) {
-	tr, err := keyRefOf(ctx, kube, mg)
+// It reads the config through configs, which must not be cached, so that these
+// checks see the config as it is now.
+func NewClient(ctx context.Context, configs client.Reader, kube client.Client, usage Tracker, s stalwart.Settings, mg resource.ModernManaged) (*stalwart.Client, error) {
+	tr, err := keyRefOf(ctx, configs, mg)
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +92,7 @@ func NewClient(ctx context.Context, kube client.Client, usage Tracker, s stalwar
 // references is, once it has checked that mg may use that config. A config
 // that is being deleted is refused: deleting one must stop the use of its key
 // at once, also for a managed resource that starts to name it afterwards.
-func keyRefOf(ctx context.Context, kube client.Client, mg resource.ModernManaged) (keyRef, error) {
+func keyRefOf(ctx context.Context, kube client.Reader, mg resource.ModernManaged) (keyRef, error) {
 	ref := mg.GetProviderConfigReference()
 	if ref == nil {
 		return keyRef{}, errors.New(errNoProviderConfig)
@@ -105,7 +107,7 @@ func keyRefOf(ctx context.Context, kube client.Client, mg resource.ModernManaged
 	}
 }
 
-func namespacedKeyRef(ctx context.Context, kube client.Client, mg resource.ModernManaged, name string) (keyRef, error) {
+func namespacedKeyRef(ctx context.Context, kube client.Reader, mg resource.ModernManaged, name string) (keyRef, error) {
 	pc := &apisv1alpha1.ProviderConfig{}
 	if err := kube.Get(ctx, types.NamespacedName{Namespace: mg.GetNamespace(), Name: name}, pc); err != nil {
 		return keyRef{}, errors.Wrap(err, errGetPC)
@@ -122,7 +124,7 @@ func namespacedKeyRef(ctx context.Context, kube client.Client, mg resource.Moder
 	return keyRef{namespace: pc.GetNamespace(), name: cd.SecretRef.Name, key: cd.SecretRef.Key}, nil
 }
 
-func clusterKeyRef(ctx context.Context, kube client.Client, mg resource.ModernManaged, name string) (keyRef, error) {
+func clusterKeyRef(ctx context.Context, kube client.Reader, mg resource.ModernManaged, name string) (keyRef, error) {
 	cpc := &apisv1alpha1.ClusterProviderConfig{}
 	if err := kube.Get(ctx, types.NamespacedName{Name: name}, cpc); err != nil {
 		return keyRef{}, errors.Wrap(err, errGetCPC)
@@ -142,7 +144,11 @@ func clusterKeyRef(ctx context.Context, kube client.Client, mg resource.ModernMa
 
 // A Connector produces the external client of one managed resource kind.
 type Connector[T resource.ModernManaged] struct {
-	Kube     client.Client
+	Kube client.Client
+	// Configs reads the provider configs. It must not be a cached reader:
+	// a cached copy could predate a deletion or a narrowed allow-list, and
+	// both are checked before the key is read.
+	Configs  client.Reader
 	Usage    Tracker
 	Settings stalwart.Settings
 	// External builds the kind's external client from a Stalwart client.
@@ -163,7 +169,7 @@ func (c *Connector[T]) Connect(ctx context.Context, mg T) (managed.TypedExternal
 	if meta.WasDeleted(mg) && !c.Deletes {
 		return deleting[T]{}, nil
 	}
-	cc, err := NewClient(ctx, c.Kube, c.Usage, c.Settings, mg)
+	cc, err := NewClient(ctx, c.Configs, c.Kube, c.Usage, c.Settings, mg)
 	if err != nil {
 		return nil, err
 	}

@@ -59,6 +59,7 @@ func SetupGated(mgr ctrl.Manager, o controller.Options, s stalwart.Settings) err
 		Options: []managed.ReconcilerOption{
 			managed.WithTypedExternalConnector[*v1alpha1.Setting](&reconciler.Connector[*v1alpha1.Setting]{
 				Kube:     mgr.GetClient(),
+				Configs:  mgr.GetAPIReader(),
 				Usage:    reconciler.NewUsageTracker(mgr.GetClient()),
 				Settings: s,
 				External: func(c *stalwart.Client) managed.TypedExternalClient[*v1alpha1.Setting] {

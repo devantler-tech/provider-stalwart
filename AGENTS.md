@@ -82,9 +82,12 @@ defaults to off, so no informer brings other Secrets into its memory.
 - **Namespaces not in `spec.allowedNamespaces` are refused before anything else.** `NewClient`
   (`internal/controller/reconciler/reconciler.go`) checks the allow-list before tracking usage,
   reading the Secret or calling Stalwart. `TestNewClient` and `TestConnectRefusesBeforeAnyCall`
-  guard it. A config that is being deleted is refused the same way, so deleting one stops the use
-  of its key at once, also for a `Setting` that names it afterwards. A `ProviderConfig` is only
-  looked up in the managed resource's own namespace, and its Secret in the `ProviderConfig`'s.
+  guard it. A config that is being deleted is refused the same way, at the start of every later
+  reconcile, also for a `Setting` that names it afterwards; a reconcile already running keeps its
+  client, so deletion is no key revocation. `NewClient` reads the config through the uncached API
+  reader (`TestTheConfigIsReadUncached`), so neither check runs on a stale cached copy. A
+  `ProviderConfig` is only looked up in the managed resource's own namespace, and its Secret in
+  the `ProviderConfig`'s.
   The provider sends whatever value a config names as the bearer token, so a config writer
   chooses which Secret value reaches the server; the README says to grant
   `ProviderConfig` writes only to whoever may use every Secret in the namespace, and

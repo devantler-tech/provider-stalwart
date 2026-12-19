@@ -99,11 +99,15 @@ grant write on `ProviderConfig`s only to whoever may use every Secret in that na
 writes the `Setting`s. A `ClusterProviderConfig` can name a Secret in any namespace the provider
 may read, so let only cluster admins write `ClusterProviderConfig`s.
 
-The provider stops using a config as soon as you delete it, even while its usages keep it present,
-so a `Setting` that still owes a reload through it can no longer send it. Before you delete a
-config, check that no `Setting` that uses it has `status.atProvider.reloadPending` set, or point
-those `Setting`s at another config for the same server; otherwise reload the server's settings
-yourself. Deleting the `Setting` does not send the reload.
+Once you delete a config, the provider refuses it at the start of every later reconcile, even
+while its usages keep it present, so a `Setting` that still owes a reload through it can no longer
+send it. A reconcile already running keeps its client and may still write or reload, so deleting a
+config does not revoke its key: revoke the key in Stalwart for that. Before you delete a config,
+first make each `Setting` that uses it Observe-only and wait until its `Synced` condition's
+`observedGeneration` equals its `metadata.generation`, so that none writes any more. Then check
+that none has `status.atProvider.reloadPending` set; if one has, reload the server's settings
+yourself. You can also point those `Setting`s at another config for the same server. Deleting
+the `Setting` does not send the reload.
 
 ## Use
 
@@ -178,7 +182,8 @@ A reload activates every setting the server stores, whoever sends it. While a `S
 a reload, a reload for another `Setting`, or one from the web administration, therefore also
 activates that `Setting`'s stored change, even one you have since reverted in Git, until that
 `Setting` is reconciled. To withdraw such a change at once, set the property back to its old value
-and wait for its `Setting` to be up to date before you change another one.
+and wait for its `Setting` to be up to date for that change, with a `Synced` condition whose
+`observedGeneration` equals the new `metadata.generation`, before you change another one.
 `status.atProvider.differs` lists the names of the properties that differ, never their values.
 
 Several `Setting`s may manage different properties of one object, or different keys of one
@@ -214,8 +219,10 @@ the annotation.
 Deleting a `Setting` changes nothing in Stalwart: the singleton keeps its last values, because a
 singleton cannot be deleted. Its deletion never waits on the server, so it finishes even when the
 server, the provider config or the key is gone. To restore a default, set it explicitly and wait
-until the `Setting` is up to date again, with no reload pending, before you take its write access
-away or delete it: otherwise the provider may never write the default.
+until the `Setting` is up to date for that change, before you take its write access away or delete
+it: its `Synced` condition is `True` with an `observedGeneration` equal to the new
+`metadata.generation`, and no reload is pending. An older status can still say up to date, and
+then the provider may never write the default.
 
 The provider forgets a reload it still owes when its `Setting` is deleted. Before you delete a
 `Setting`, take its write access away as described above: make it Observe-only, wait until the
@@ -295,8 +302,8 @@ all change:
    key for the new server, together with the `Setting`s that use it, with
    `kubectl delete --wait=false`: the stopped provider cannot remove their finalizers yet, so a
    delete that waits never returns. The provider refuses a config that is being deleted
-   before it reads the key, so no `Setting`, old or new, uses that key again once the delete is
-   recorded. These commands list the configs:
+   before it reads the key, so once it starts again no `Setting`, old or new, uses that key.
+   These commands list the configs:
 
    ```sh
    kubectl get clusterproviderconfigs.stalwart.m.crossplane.io

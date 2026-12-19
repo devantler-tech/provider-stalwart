@@ -195,7 +195,7 @@ func TestNewClient(t *testing.T) {
 			defer srv.Close()
 			kube := fake.NewClientBuilder().WithScheme(newScheme(t)).WithObjects(tc.objs...).Build()
 			usage := &tracker{}
-			c, err := NewClient(context.Background(), kube, usage, stalwart.Settings{ServerURL: srv.URL, AllowHTTP: true}, tc.mg)
+			c, err := NewClient(context.Background(), kube, kube, usage, stalwart.Settings{ServerURL: srv.URL, AllowHTTP: true}, tc.mg)
 			if usage.tracked != tc.wantTrack {
 				t.Errorf("usage tracked %d times, want %d", usage.tracked, tc.wantTrack)
 			}
@@ -230,7 +230,7 @@ func TestConnectRefusesBeforeAnyCall(t *testing.T) {
 	kube := fake.NewClientBuilder().WithScheme(newScheme(t)).WithObjects(keySecret("crossplane-system", "api-key", stalwarttest.Key), cpc("trusted")).Build()
 	usage := &tracker{}
 	called := false
-	conn := &Connector[*v1alpha1.Setting]{Kube: kube, Usage: usage, Settings: stalwart.Settings{ServerURL: srv.URL, AllowHTTP: true}, External: func(*stalwart.Client) managedExternal {
+	conn := &Connector[*v1alpha1.Setting]{Kube: kube, Configs: kube, Usage: usage, Settings: stalwart.Settings{ServerURL: srv.URL, AllowHTTP: true}, External: func(*stalwart.Client) managedExternal {
 		called = true
 		return nil
 	}}
@@ -279,7 +279,7 @@ func TestDeleteWithoutCredentials(t *testing.T) {
 	r := managed.NewReconciler(&xpfake.Manager{Client: kube, Scheme: scheme, Logger: logr.Discard()},
 		resource.ManagedKind(v1alpha1.SettingGroupVersionKind),
 		managed.WithTypedExternalConnector[*v1alpha1.Setting](&Connector[*v1alpha1.Setting]{
-			Kube: kube, Usage: usage, Settings: stalwart.Settings{ServerURL: srv.URL, AllowHTTP: true},
+			Kube: kube, Configs: kube, Usage: usage, Settings: stalwart.Settings{ServerURL: srv.URL, AllowHTTP: true},
 			External: func(*stalwart.Client) managedExternal {
 				t.Fatal("Connect built a Stalwart client for a Setting that is being deleted")
 				return nil
@@ -319,7 +319,7 @@ func TestConnectWhileDeletingWhenTheKindDeletes(t *testing.T) {
 			cr.SetDeletionTimestamp(ptr.To(metav1.Now()))
 			called := false
 			conn := &Connector[*v1alpha1.Setting]{
-				Kube: kube, Usage: &tracker{}, Settings: stalwart.Settings{ServerURL: srv.URL, AllowHTTP: true}, Deletes: true,
+				Kube: kube, Configs: kube, Usage: &tracker{}, Settings: stalwart.Settings{ServerURL: srv.URL, AllowHTTP: true}, Deletes: true,
 				External: func(*stalwart.Client) managedExternal {
 					called = true
 					return nil
@@ -330,5 +330,23 @@ func TestConnectWhileDeletingWhenTheKindDeletes(t *testing.T) {
 				t.Fatalf("Connect() of a deleting managed resource: err = %v, built a client %t; want a client %t", err, called, tc.wantClient)
 			}
 		})
+	}
+}
+
+// TestTheConfigIsReadUncached: a cached copy of a config can predate its
+// deletion or a narrowed allow-list, so the checks use the config the
+// uncached reader returns, not the cached client's.
+func TestTheConfigIsReadUncached(t *testing.T) {
+	srv := stalwarttest.New()
+	defer srv.Close()
+	secret := keySecret("crossplane-system", "api-key", stalwarttest.Key)
+	// The cache still allows the namespace; the API server no longer does.
+	cached := fake.NewClientBuilder().WithScheme(newScheme(t)).WithObjects(secret, cpc(mrNamespace)).Build()
+	current := fake.NewClientBuilder().WithScheme(newScheme(t)).WithObjects(cpc("other")).Build()
+	usage := &tracker{}
+	s := stalwart.Settings{ServerURL: srv.URL, AllowHTTP: true}
+	_, err := NewClient(context.Background(), current, cached, usage, s, setting(mrNamespace, v1alpha1.ClusterProviderConfigKind))
+	if err == nil || !strings.Contains(err.Error(), "is not in spec.allowedNamespaces") || usage.tracked != 0 {
+		t.Errorf("NewClient() error = %v after %d usages; want the namespace refused before any", err, usage.tracked)
 	}
 }
