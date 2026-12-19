@@ -28,6 +28,10 @@ type Server struct {
 	Singletons map[string]map[string]any
 	// Refuse makes a /set of these properties fail validation.
 	Refuse []string
+	// FailAfterSet, when set, makes a /set store its update and then answer
+	// with a method error of this type, as Stalwart does when a step after its
+	// write fails.
+	FailAfterSet string
 	// FailReload makes every ReloadSettings action fail.
 	FailReload bool
 	// Reloads counts the ReloadSettings actions.
@@ -176,6 +180,9 @@ func (s *Server) set(method string, args map[string]json.RawMessage, props map[s
 			props[k] = v
 		}
 		updated[id] = nil
+	}
+	if s.FailAfterSet != "" && len(updated) > 0 {
+		return methodError(s.FailAfterSet)
 	}
 	return method, map[string]any{"updated": updated, "notUpdated": notUpdated}
 }

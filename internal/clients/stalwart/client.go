@@ -244,14 +244,16 @@ func decode(b []byte, method string, out any) error {
 	return nil
 }
 
-// setError turns the server's refusal of one object into a SetError.
+// setError turns the server's refusal of one object into a SetError. A
+// refusal it cannot read, or one with no type, is a plain error instead: only
+// a SetError tells the controller that the server stored nothing.
 func setError(raw json.RawMessage) error {
 	var e struct {
 		Type       string   `json:"type"`
 		Properties []string `json:"properties"`
 	}
 	if json.Unmarshal(raw, &e) != nil || e.Type == "" {
-		e.Type = "unknown"
+		return errors.New("the Stalwart management API sent a refusal it did not describe")
 	}
 	return &SetError{Type: e.Type, Properties: e.Properties}
 }

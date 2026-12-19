@@ -77,7 +77,10 @@ Managed resources use the `ClusterProviderConfig` named `default` unless they se
 `spec.providerConfigRef`. Whoever can create a managed resource of this provider can change every
 setting the API key may change, so a `ClusterProviderConfig` lists the namespaces whose resources
 may use it in `spec.allowedNamespaces`, and the provider refuses every other namespace before it
-reads the key. List only namespaces that platform admins alone can write to. See
+reads the key. List only namespaces that platform admins alone can write to. A reconcile that
+passed the list just before you narrowed it can still read the key after that, so when you narrow
+the list and also replace the key, put the new key in a Secret the old list never named, rather
+than in the old one. See
 [`examples/providerconfig/clusterproviderconfig.yaml`](examples/providerconfig/clusterproviderconfig.yaml)
 and [`secret.yaml`](examples/providerconfig/secret.yaml).
 
@@ -139,9 +142,9 @@ the server should hold: removing it from `value` writes nothing, so the owed rel
 stored change. If the spec never set that property before, write its old value explicitly. When
 the server refuses the change, or a value cannot be read or compared, the owed reload is sent at
 once, so neither can hold it up; that reload activates what the server stores, a change you have
-reverted included. A refused change stores
-nothing, so it does not make the provider reload. A partial failure (`serverPartialFail`) is the
-one error that may have stored part of the change, so it keeps the reload owed. The provider
+reverted included. A change the server refuses, naming why, stores nothing, so it does not make
+the provider reload. Any other error may come after the server stored the change, since Stalwart
+writes a setting before it clears its caches, so it keeps the reload owed. The provider
 writes and reloads one `Setting` at a time, so two of its reloads overlap only when it abandons one
 the server may still be running: the client gives up after 30 seconds, and a provider pod that
 stops, in a rollout, a restart or an eviction, drops the reload it was waiting for. Stalwart does
@@ -225,8 +228,10 @@ all change:
 
 1. Set `replicas: 0` in the `deploymentTemplate` of the provider's `DeploymentRuntimeConfig`.
    Crossplane keeps a replica count the runtime config sets, so no pod starts again, and without a
-   pod nothing reads the key. Wait until Crossplane has applied it and no pod is left. The
-   provider's Deployment, in Crossplane's namespace, is named after the provider's current revision:
+   pod nothing reads the key. If Flux or another controller applies the runtime config, make the
+   change in its source, or suspend it first, so it cannot restore the replicas or the URL before
+   step 4. Wait until Crossplane has applied it and no pod is left. The provider's Deployment, in
+   Crossplane's namespace, is named after the provider's current revision:
 
    ```sh
    rev=$(kubectl get providers.pkg.crossplane.io <the Provider's name> \
@@ -234,11 +239,14 @@ all change:
    cols=WANT:.spec.replicas,GEN:.metadata.generation
    cols=$cols,SEEN:.status.observedGeneration,PODS:.status.replicas
    kubectl -n crossplane-system get deployment "$rev" -o custom-columns="$cols"
+   kubectl get providerrevisions.pkg.crossplane.io \
+     -l pkg.crossplane.io/package=<the Provider's name>
    kubectl get pods -A -l pkg.crossplane.io/provider=<the Provider's name>
    ```
 
-   Wait until `WANT` is `0`, `SEEN` equals `GEN`, `PODS` is `<none>`, and the last command
-   lists no pod.
+   Wait until `WANT` is `0`, `SEEN` equals `GEN`, `PODS` is `<none>`, every revision but `$rev`
+   is `Inactive`, and the last command lists no pod. Crossplane deletes the Deployment of an
+   inactive revision, and the pods of every revision carry the label the last command selects.
 
 2. Make sure the old server owes no reload. A mark does not say which server it is owed by, so
    after the move the provider would reload only the new one. With no pod left, nothing changes

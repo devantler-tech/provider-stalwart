@@ -601,20 +601,25 @@ func TestAnArrayIsComparedAndReplacedWhole(t *testing.T) {
 
 // TestOnlyAnErrorThatStoredNothingIsARefusal: a refusal lets the reload mark
 // go, so it must cover only answers that promise the server stored nothing.
+// Stalwart decides a SetError before it writes; a method error can come after.
 func TestOnlyAnErrorThatStoredNothingIsARefusal(t *testing.T) {
 	for name, tc := range map[string]struct {
-		err  error
-		want bool
+		err            error
+		refused, reply bool
 	}{
-		"a refused property": {&stalwart.SetError{Type: "invalidProperties"}, true},
-		"a method error":     {&stalwart.MethodError{Type: "invalidArguments"}, true},
-		"a wrapped refusal":  {fmt.Errorf("update: %w", &stalwart.MethodError{Type: "serverFail"}), true},
-		"a partial failure":  {&stalwart.MethodError{Type: "serverPartialFail"}, false},
-		"a wrapped partial":  {fmt.Errorf("update: %w", &stalwart.MethodError{Type: "serverPartialFail"}), false},
-		"a transport error":  {errors.New("connection reset"), false},
+		"a refused property":   {&stalwart.SetError{Type: "invalidProperties"}, true, true},
+		"a wrapped refusal":    {fmt.Errorf("update: %w", &stalwart.SetError{Type: "invalidProperties"}), true, true},
+		"a method error":       {&stalwart.MethodError{Type: "invalidArguments"}, false, true},
+		"a wrapped serverFail": {fmt.Errorf("update: %w", &stalwart.MethodError{Type: "serverFail"}), false, true},
+		"a partial failure":    {&stalwart.MethodError{Type: "serverPartialFail"}, false, true},
+		"a malformed error":    {&stalwart.MethodError{Type: "unknown"}, false, true},
+		"a transport error":    {errors.New("connection reset"), false, false},
 	} {
-		if got := refused(tc.err); got != tc.want {
-			t.Errorf("%s: refused = %t, want %t", name, got, tc.want)
+		if got := refused(tc.err); got != tc.refused {
+			t.Errorf("%s: refused = %t, want %t", name, got, tc.refused)
+		}
+		if got := answered(tc.err); got != tc.reply {
+			t.Errorf("%s: answered = %t, want %t", name, got, tc.reply)
 		}
 	}
 }
@@ -655,5 +660,23 @@ func TestANestedVariantReplacesOnlyItsObject(t *testing.T) {
 	wantMerged := map[string]any{"x": "new", "y": "kept", "inner": map[string]any{"@type": "B", "k": "2"}}
 	if !reflect.DeepEqual(got, wantMerged) {
 		t.Errorf("merge = %v, want %v", got, wantMerged)
+	}
+}
+
+// TestAMethodErrorAfterAStoredWriteStillReloads: Stalwart can answer a /set
+// with a method error after it stored the update (it fails while clearing its
+// caches), so the provider must keep the reload owed and send it.
+func TestAMethodErrorAfterAStoredWriteStillReloads(t *testing.T) {
+	srv, c := controllertest.Client(t)
+	srv.FailAfterSet = "serverFail"
+	cr := setting("Http", `{"usePermissiveCors": true}`, true)
+	if _, err := ext(c).Update(context.Background(), cr); err == nil {
+		t.Fatal("Update reported success after a method error")
+	}
+	if got := srv.Singletons["Http"]["usePermissiveCors"]; got != true {
+		t.Fatalf("usePermissiveCors = %v; the fake did not store the update", got)
+	}
+	if srv.Reloads != 1 || cr.Status.AtProvider.ReloadPending {
+		t.Errorf("reloads %d, pending %t; want 1, false: the stored change was left inactive", srv.Reloads, cr.Status.AtProvider.ReloadPending)
 	}
 }

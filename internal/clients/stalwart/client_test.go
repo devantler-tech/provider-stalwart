@@ -179,3 +179,25 @@ func TestTheHTTPClientIgnoresProxies(t *testing.T) {
 		t.Error("the client's transport uses a proxy")
 	}
 }
+
+// TestAnUndescribedRefusalIsNotASetError: the controller takes a SetError as
+// proof that the server stored nothing, so a refusal without a readable type
+// must not become one.
+func TestAnUndescribedRefusalIsNotASetError(t *testing.T) {
+	for name, refusal := range map[string]any{
+		"no type":  map[string]any{"description": "x"},
+		"not JSON": "not an object",
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]any{"methodResponses": []any{
+				[]any{"x:Http/set", map[string]any{"notUpdated": map[string]any{"singleton": refusal}}, "c"},
+			}})
+		}))
+		err := client(t, srv.URL, stalwarttest.Key).UpdateSingleton(context.Background(), "Http", map[string]any{"usePermissiveCors": true})
+		srv.Close()
+		var set *stalwart.SetError
+		if err == nil || errors.As(err, &set) {
+			t.Errorf("%s: UpdateSingleton error = %v, want a plain error", name, err)
+		}
+	}
+}

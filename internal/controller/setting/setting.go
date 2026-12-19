@@ -210,10 +210,10 @@ var writes = make(chan struct{}, 1)
 // new write, so a change the spec has since withdrawn, by writing the old
 // value, is never activated on its own. Removing the property writes nothing,
 // so the owed reload then activates the stored change. It is sent anyway
-// when the value cannot be read or compared, or when the server refuses the
-// new write: a refusal stored nothing, so it leaves only the earlier reload
-// owed; after any other failed write the server may have stored it, so the
-// mark stays.
+// when the value cannot be read or compared, or when the server answers the
+// new write with an error: a refusal of the object (a SetError) stored
+// nothing, so it leaves only the earlier reload owed; after any other answer
+// the server may have stored the write, so the mark stays (failedUpdate).
 //
 // The managed reconciler puts the stored status back after Create, so set
 // saves a mark it cleared itself; otherwise the next reconcile would reload
@@ -254,11 +254,7 @@ func (e *external) write(ctx context.Context, cr *v1alpha1.Setting) error {
 		}
 		stored = true
 		if err := e.client.UpdateSingleton(ctx, p.Object, update); err != nil {
-			if !refused(err) {
-				return errors.Wrapf(err, errUpdate, p.Object)
-			}
-			cr.Status.AtProvider.ReloadPending = owed
-			return errors.Join(errors.Wrapf(err, errUpdate, p.Object), e.reload(ctx, cr))
+			return e.failedUpdate(ctx, cr, err, owed)
 		}
 	}
 	if err := e.reload(ctx, cr); err != nil {
@@ -293,17 +289,38 @@ func (e *external) reload(ctx context.Context, cr *v1alpha1.Setting) error {
 	return nil
 }
 
-// refused reports whether the server answered a write with an error, so
-// that it stored none of it. JMAP (RFC 8620, section 3.6.2) promises that a
-// method-level error leaves the server unchanged, except serverPartialFail,
-// which says some of the change may be stored: that keeps the reload owed.
+// failedUpdate handles an update that returned err. After a refusal only the
+// reload an earlier write owed stays owed; after any other answer the server
+// may have stored the update, so the mark stays. Either way the reload still
+// owed is sent at once. When the request failed on the way, nothing is sent
+// and the mark stays for the next reconcile.
+func (e *external) failedUpdate(ctx context.Context, cr *v1alpha1.Setting, err error, owed bool) error {
+	err = errors.Wrapf(err, errUpdate, cr.Spec.ForProvider.Object)
+	if !answered(err) {
+		return err
+	}
+	if refused(err) {
+		cr.Status.AtProvider.ReloadPending = owed
+	}
+	return errors.Join(err, e.reload(ctx, cr))
+}
+
+// refused reports whether the server refused the object itself (a SetError),
+// which Stalwart decides before it writes, so it stored none of it.
 func refused(err error) bool {
 	var set *stalwart.SetError
-	var method *stalwart.MethodError
-	if errors.As(err, &method) {
-		return method.Type != "serverPartialFail"
-	}
 	return errors.As(err, &set)
+}
+
+// answered reports whether the server answered a write with an error, rather
+// than the request failing on the way. A method error does not say the write
+// was not stored: Stalwart writes the object and only then clears its caches
+// (crates/jmap/src/registry/set.rs), and a failure there is a method error,
+// as is an answer the client cannot parse. So set keeps the reload owed after
+// one, and sends it at once, as after any answer.
+func answered(err error) bool {
+	var method *stalwart.MethodError
+	return refused(err) || errors.As(err, &method)
 }
 
 // desired decodes the spec's value, which must be an object of properties.

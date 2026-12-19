@@ -147,11 +147,13 @@ defaults to off, so no informer brings other Secrets into its memory.
     the web administration, still activates a change a `Setting` owes, even a withdrawn one, until
     that `Setting` is reconciled. The README says so; nothing coordinates pending marks across
     `Setting`s.
-  - A refusal (`SetError` or `MethodError`: the server stored nothing) clears the mark of the new
-    update; after any other failed update the server may have stored it, so the mark stays. JMAP
-    (RFC 8620, section 3.6.2) promises an unchanged server for every method error but
-    `serverPartialFail`, so that one is not a refusal. `TestOnlyAnErrorThatStoredNothingIsARefusal`
-    guards it.
+  - A refusal (a `SetError` with a type: the server stored nothing) clears the mark of the new
+    update; after any other failed update the server may have stored it, so the mark stays. A
+    `MethodError` is never a refusal: Stalwart writes the object before it clears its caches
+    (`crates/jmap/src/registry/set.rs`), and a failure there is a method error. The client makes a
+    refusal with no readable type a plain error. `TestOnlyAnErrorThatStoredNothingIsARefusal`,
+    `TestAMethodErrorAfterAStoredWriteStillReloads` and `TestAnUndescribedRefusalIsNotASetError`
+    guard it.
   - The managed reconciler puts the stored status back after `Create`, so `set` saves a mark it
     cleared itself; a failed save only costs one more reload.
 
