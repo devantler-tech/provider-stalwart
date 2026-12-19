@@ -256,8 +256,10 @@ func (e *external) write(ctx context.Context, cr *v1alpha1.Setting) error {
 		owed := cr.Status.AtProvider.ReloadPending
 		cr.Status.AtProvider.ReloadPending = true
 		if err := e.save(ctx, cr); err != nil {
+			// Nothing new is written, but a reload an earlier write owes
+			// is still sent.
 			cr.Status.AtProvider.ReloadPending = owed
-			return errors.Wrapf(err, errSave, p.Object)
+			return errors.Join(errors.Wrapf(err, errSave, p.Object), e.reload(ctx, cr))
 		}
 		stored = true
 		if err := e.client.UpdateSingleton(ctx, p.Object, update); err != nil {

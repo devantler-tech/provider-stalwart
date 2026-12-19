@@ -229,13 +229,13 @@ func (c *Client) post(ctx context.Context, method string, args any) ([]byte, err
 
 // read returns the body of an answer. An answer the server finished but the
 // client cannot use is an AnswerError; an answer cut off on the way, or a
-// gateway's 502 or 504, which say the server never answered it, so the call
+// gateway's 502, 503 or 504, which say the server never answered it, so the call
 // may still be running there, is a plain error.
 func read(resp *http.Response) ([]byte, error) {
 	if resp.StatusCode != http.StatusOK {
 		_, err := io.Copy(io.Discard, io.LimitReader(resp.Body, maxResponse))
 		reason := fmt.Sprintf("the Stalwart management API answered HTTP %d", resp.StatusCode)
-		gateway := resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusGatewayTimeout
+		gateway := resp.StatusCode >= http.StatusBadGateway && resp.StatusCode <= http.StatusGatewayTimeout
 		if err != nil || gateway {
 			return nil, errors.New(reason)
 		}

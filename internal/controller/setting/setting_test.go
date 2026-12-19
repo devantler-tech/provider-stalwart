@@ -412,6 +412,19 @@ func TestNothingIsWrittenWhenTheMarkCannotBeSaved(t *testing.T) {
 	}
 }
 
+// TestAnOwedReloadIsSentWhenTheNewMarkCannotBeSaved: a failed save stops the
+// new write, not the reload an earlier write still owes.
+func TestAnOwedReloadIsSentWhenTheNewMarkCannotBeSaved(t *testing.T) {
+	srv, c := controllertest.Client(t)
+	cr := setting("Http", `{"usePermissiveCors": true}`, true)
+	cr.Status.AtProvider.ReloadPending = true
+	fail := func(context.Context, *v1alpha1.Setting) error { return errors.New("conflict") }
+	_, err := NewExternal(c, fail).Update(context.Background(), cr)
+	if err == nil || slices.Contains(srv.Calls, "x:Http/set") || srv.Reloads != 1 {
+		t.Errorf("Update = %v, calls %v, reloads %d; want an error, no write and the owed reload", err, srv.Calls, srv.Reloads)
+	}
+}
+
 // TestAnOwedReloadIsNotHeldUpByARefusedValue: Observe routes a pending reload
 // to Update before it checks the value, so the reload is sent even when the
 // new value is one the provider refuses.

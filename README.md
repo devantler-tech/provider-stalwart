@@ -182,8 +182,10 @@ A reload activates every setting the server stores, whoever sends it. While a `S
 a reload, a reload for another `Setting`, or one from the web administration, therefore also
 activates that `Setting`'s stored change, even one you have since reverted in Git, until that
 `Setting` is reconciled. To withdraw such a change at once, set the property back to its old value
-and wait for its `Setting` to be up to date for that change, with a `Synced` condition whose
-`observedGeneration` equals the new `metadata.generation`, before you change another one.
+in a `Setting` whose management policies let it write, and wait until the withdrawal is done before
+you change another one: its `Synced` condition is `True` with an `observedGeneration` equal to the
+new `metadata.generation`, `status.atProvider.differs` is empty and no reload is pending. An
+Observe-only `Setting` reports `Synced` without writing the old value back.
 `status.atProvider.differs` lists the names of the properties that differ, never their values.
 
 Several `Setting`s may manage different properties of one object, or different keys of one
@@ -191,7 +193,8 @@ property. The provider writes one `Setting` at a time, so they never undo each o
 long as `Setting`s that share a property agree on its `@type` and on each `@type` nested inside it.
 A `Setting` that sets another `@type` replaces the whole value at that level, the property or the
 nested object, the other `Setting`'s keys in it included, so give a variant and the keys that
-depend on it to one `Setting`. The provider cannot hold off other writers, such
+depend on it to one `Setting`. An array is always written whole, with everything inside it, so
+give each array to one `Setting` too. The provider cannot hold off other writers, such
 as the web administration: a change another writer makes to an unmanaged key of a managed
 property, between the provider's read and its write, can be lost.
 

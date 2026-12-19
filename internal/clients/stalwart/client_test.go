@@ -207,12 +207,13 @@ func TestAnUndescribedRefusalIsNotASetError(t *testing.T) {
 
 // TestAnHTTPErrorTheServerFinishedIsAnAnswer: the controller reloads at once
 // after an AnswerError, so a status the server itself sent is one, while a
-// gateway's 502 or 504, after which the call may still run, is not.
+// gateway's 502, 503 or 504, after which the call may still run, is not.
 func TestAnHTTPErrorTheServerFinishedIsAnAnswer(t *testing.T) {
 	for status, want := range map[int]bool{
 		http.StatusInternalServerError: true,
 		http.StatusUnauthorized:        true,
 		http.StatusBadGateway:          false,
+		http.StatusServiceUnavailable:  false,
 		http.StatusGatewayTimeout:      false,
 	} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

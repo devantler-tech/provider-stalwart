@@ -130,8 +130,10 @@ defaults to off, so no informer brings other Secrets into its memory.
   Kubernetes can round larger integers and exponent forms before the provider sees them.
   `TestRefusals` and `TestNumbersKeepTheirDigits` guard it.
 - **A write is reloaded, however late.** `set` marks `status.atProvider.reloadPending` and saves
-  the mark through the Kubernetes API before it sends an update, and sends nothing when that save
-  fails, so the mark survives a crash at any point. Only a successful `ReloadSettings` clears it.
+  the mark through the Kubernetes API before it sends an update, and writes nothing new when that
+  save fails (a reload already owed is still sent:
+  `TestAnOwedReloadIsSentWhenTheNewMarkCannotBeSaved`), so the mark survives a crash at any point.
+  Only a successful `ReloadSettings` clears it.
   - While it is set, `Observe` reports the `Setting` out of date (or missing, without an external
     name). When the management policies allow a method that sends the reload, it reads nothing:
     the reconcile has one deadline, and a slow read would leave `set` no time for the reload
@@ -164,10 +166,10 @@ defaults to off, so no informer brings other Secrets into its memory.
     (`crates/jmap/src/registry/set.rs`), and a failure there is a method error. A complete answer
     the client cannot use (undecodable, another call's, a refusal with no type, unconfirmed or both
     confirmed and refused, oversized, or a non-200 status with its body read) is an `AnswerError`
-    (`TestAnAnswerThatBothConfirmsAndRefusesIsNotARefusal`); a body cut off on the
-    way and a gateway's 502 or 504 are not. After a `MethodError` or an `AnswerError` the server
-    finished the call, so `failedUpdate` sends the owed reload at once; after a request that failed
-    on the way it waits for the next reconcile, as the write may still land.
+    (`TestAnAnswerThatBothConfirmsAndRefusesIsNotARefusal`); a body cut off on
+    the way and a gateway's 502, 503 or 504 are not. After a `MethodError` or an `AnswerError`
+    the server finished the call, so `failedUpdate` sends the owed reload at once; after a request
+    that failed on the way it waits for the next reconcile, as the write may still land.
     `TestOnlyAnErrorThatStoredNothingIsARefusal`, `TestAMethodErrorAfterAStoredWriteStillReloads`,
     `TestAnUndescribedRefusalIsNotASetError` and `TestAnHTTPErrorTheServerFinishedIsAnAnswer` guard
     it.
@@ -183,8 +185,8 @@ defaults to off, so no informer brings other Secrets into its memory.
 - **Settings never undo each other, and reloads never overlap.** `set` holds one package-wide lock
   from its read to the reload, so two `Setting`s that manage different keys of one property cannot
   write back a stale value, as long as they agree on its `@type` and every nested one (`merge`
-  replaces the whole value at the level where a `@type` differs, the other `Setting`'s keys in it
-  included; the README says so), and two reloads cannot overlap:
+  replaces the whole value at the level where a `@type` differs, and an array always, the other
+  `Setting`'s keys in it included; the README says so), and two reloads cannot overlap:
   Stalwart builds a reload from the settings it reads when the reload starts, so a slow reload could
   install an older snapshot after a newer one. The one gap is a reload or a write the provider
   abandons while the server still runs it, after the 30-second client timeout or when its pod stops
