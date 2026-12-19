@@ -1,0 +1,16 @@
+# Checkov configuration (MegaLinter's REPOSITORY_CHECKOV finds it by this name
+# and uses it instead of its bundled default). Only justified false positives
+# are skipped, each with its reason.
+#
+#   CKV_DOCKER_2 - HEALTHCHECK instruction. The provider image runs a long-lived
+#                  controller; Kubernetes probes it, not Docker. MegaLinter's
+#                  bundled default skips this too, so the skip is kept.
+#   CKV_K8S_21   - "The default namespace should not be used". The only manifests
+#                  in this repository are the examples under examples/; their
+#                  cluster-scoped objects (Provider, DeploymentRuntimeConfig,
+#                  ClusterProviderConfig) have no namespace, which this check
+#                  takes for the default one. Nothing here is deployed.
+quiet: true
+skip-check:
+  - CKV_DOCKER_2
+  - CKV_K8S_21

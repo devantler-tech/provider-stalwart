@@ -1,0 +1,759 @@
+// SPDX-FileCopyrightText: 2026 The devantler-tech Authors and The Crossplane Authors
+//
+// SPDX-License-Identifier: Apache-2.0
+
+package setting
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/crossplane/crossplane-runtime/v2/pkg/meta"
+	"github.com/crossplane/crossplane-runtime/v2/pkg/reconciler/managed"
+	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+
+	"github.com/devantler-tech/provider-stalwart/apis/v1alpha1"
+	"github.com/devantler-tech/provider-stalwart/internal/clients/stalwart"
+	"github.com/devantler-tech/provider-stalwart/internal/clients/stalwart/stalwarttest"
+	"github.com/devantler-tech/provider-stalwart/internal/controller/controllertest"
+)
+
+func setting(object, value string, externalName bool) *v1alpha1.Setting {
+	cr := &v1alpha1.Setting{}
+	cr.SetName("http")
+	cr.SetNamespace("mail")
+	cr.Spec.ForProvider = v1alpha1.SettingParameters{Object: object, Value: apiextensionsv1.JSON{Raw: []byte(value)}}
+	if externalName {
+		meta.SetExternalName(cr, object)
+	}
+	return cr
+}
+
+func sets(calls []string) int {
+	n := 0
+	for _, c := range calls {
+		if strings.HasSuffix(c, "/set") {
+			n++
+		}
+	}
+	return n
+}
+
+func TestObserveBeforeCreateReportsTheObjectMissing(t *testing.T) {
+	_, c := controllertest.Client(t)
+	cr := setting("Http", `{"usePermissiveCors": true}`, false)
+	obs, err := ext(c).Observe(context.Background(), cr)
+	if err != nil || obs.ResourceExists {
+		t.Fatalf("Observe = %+v, %v; want missing", obs, err)
+	}
+	if !reflect.DeepEqual(cr.Status.AtProvider.Differs, []string{cors}) {
+		t.Errorf("differs = %v", cr.Status.AtProvider.Differs)
+	}
+}
+
+func TestCreateAdoptsWithoutWritingWhenNothingDiffers(t *testing.T) {
+	srv, c := controllertest.Client(t)
+	cr := setting("Http", `{"usePermissiveCors": false, "rateLimitAnonymous": {"count": 100}}`, false)
+	if _, err := ext(c).Create(context.Background(), cr); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if meta.GetExternalName(cr) != "Http" {
+		t.Errorf("external name = %q, want Http", meta.GetExternalName(cr))
+	}
+	if sets(srv.Calls) != 0 || srv.Reloads != 0 {
+		t.Errorf("adopting wrote to the server: calls %v, reloads %d", srv.Calls, srv.Reloads)
+	}
+}
+
+func TestCreateSetsWhatDiffersKeepingUnmanagedKeysAndReloads(t *testing.T) {
+	srv, c := controllertest.Client(t)
+	cr := setting("Http", `{"rateLimitAnonymous": {"count": 50}}`, false)
+	if _, err := ext(c).Create(context.Background(), cr); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	want := map[string]any{"count": float64(50), "period": "1m"}
+	if got := srv.Singletons["Http"]["rateLimitAnonymous"]; !reflect.DeepEqual(got, want) {
+		t.Errorf("rateLimitAnonymous = %v, want %v", got, want)
+	}
+	if srv.Reloads != 1 {
+		t.Errorf("reloads = %d, want 1", srv.Reloads)
+	}
+	if cr.Status.AtProvider.Differs != nil {
+		t.Errorf("differs after create = %v", cr.Status.AtProvider.Differs)
+	}
+}
+
+func TestAnotherVariantReplacesTheWholeValue(t *testing.T) {
+	srv, c := controllertest.Client(t)
+	srv.Singletons["Http"]["auth"] = map[string]any{variantKey: "Value", "secret": "kept-out"}
+	cr := setting("Http", `{"auth": {"@type": "EnvironmentVariable", "variableName": "HTTP_AUTH"}}`, true)
+	if _, err := ext(c).Update(context.Background(), cr); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	want := map[string]any{variantKey: "EnvironmentVariable", "variableName": "HTTP_AUTH"}
+	if got := srv.Singletons["Http"]["auth"]; !reflect.DeepEqual(got, want) {
+		t.Errorf("auth = %v, want %v", got, want)
+	}
+}
+
+func TestObserveNamesDriftWithoutItsValues(t *testing.T) {
+	srv, c := controllertest.Client(t)
+	srv.Singletons["Http"]["password"] = "live-secret"
+	cr := setting("Http", `{"password": {"@type": "EnvironmentVariable", "variableName": "P"}, "usePermissiveCors": false}`, true)
+	obs, err := ext(c).Observe(context.Background(), cr)
+	if err != nil || !obs.ResourceExists || obs.ResourceUpToDate {
+		t.Fatalf("Observe = %+v, %v; want existing and out of date", obs, err)
+	}
+	if obs.Diff != "properties password" || strings.Contains(obs.Diff, "live-secret") {
+		t.Errorf("diff = %q", obs.Diff)
+	}
+	if sets(srv.Calls) != 0 {
+		t.Errorf("Observe wrote: %v", srv.Calls)
+	}
+}
+
+func TestObserveIsUpToDateWhenTheManagedPropertiesMatch(t *testing.T) {
+	_, c := controllertest.Client(t)
+	cr := setting("Http", `{"rateLimitAnonymous": {"period": "1m"}}`, true)
+	obs, err := ext(c).Observe(context.Background(), cr)
+	if err != nil || !obs.ResourceExists || !obs.ResourceUpToDate {
+		t.Fatalf("Observe = %+v, %v; want up to date", obs, err)
+	}
+}
+
+func TestRefusals(t *testing.T) {
+	srv, c := controllertest.Client(t)
+	ctx := context.Background()
+	for _, value := range []string{`"off"`, `[]`, `null`, `{"id": "singleton"}`, `{"rateLimitAnonymous/count": 50}`, `{"a": 1} {"b": 2}`} {
+		if _, err := ext(c).Observe(ctx, setting("Http", value, true)); err == nil {
+			t.Errorf("Observe accepted value %s", value)
+		}
+	}
+	cr := setting("Http", `{}`, false)
+	meta.SetExternalName(cr, "Authentication")
+	if _, err := ext(c).Observe(ctx, cr); err == nil {
+		t.Error("Observe accepted an external name for another object")
+	}
+	if len(srv.Calls) != 0 {
+		t.Errorf("refused resources reached the server: %v", srv.Calls)
+	}
+
+	srv.Refuse = []string{cors}
+	_, err := ext(c).Update(ctx, setting("Http", `{"usePermissiveCors": true}`, true))
+	if err == nil || !strings.Contains(err.Error(), "validationFailed") || strings.Contains(err.Error(), "secret value") {
+		t.Errorf("Update error = %v, want validationFailed without the server's description", err)
+	}
+	if srv.Reloads != 0 {
+		t.Error("reloaded after a refused update")
+	}
+}
+
+func TestDeleteNeverCallsTheServer(t *testing.T) {
+	srv, c := controllertest.Client(t)
+	cr := setting("Http", `{"usePermissiveCors": true}`, true)
+	if _, err := ext(c).Delete(context.Background(), cr); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	if len(srv.Calls) != 0 {
+		t.Errorf("Delete called %v", srv.Calls)
+	}
+}
+
+func TestSubsetAndMerge(t *testing.T) {
+	live := map[string]any{variantKey: "A", "x": float64(1), "y": map[string]any{"z": true}}
+	if !subset(map[string]any{"y": map[string]any{}}, live) || subset(map[string]any{variantKey: "B"}, live) {
+		t.Error("subset")
+	}
+	if !subset(nil, nil) || subset("a", nil) {
+		t.Error("subset treats a missing property as null")
+	}
+	got := merge(map[string]any{"x": float64(2)}, live).(map[string]any)
+	if got["x"] != float64(2) || got[variantKey] != "A" || got["y"] == nil {
+		t.Errorf("merge kept = %v", got)
+	}
+	if got := merge(map[string]any{variantKey: "B"}, live).(map[string]any); len(got) != 1 {
+		t.Errorf("merge of another variant = %v", got)
+	}
+	if d := differing(map[string]any{"b": 1.0, "a": 1.0}, map[string]any{}); !slices.Equal(d, []string{"a", "b"}) {
+		t.Errorf("differing = %v", d)
+	}
+}
+
+func TestAFailedReloadStaysPendingUntilAReloadSucceeds(t *testing.T) {
+	srv, c := controllertest.Client(t)
+	ctx := context.Background()
+	cr := setting("Http", `{"usePermissiveCors": true}`, false)
+	srv.FailReload = true
+	if _, err := ext(c).Create(ctx, cr); err == nil {
+		t.Fatal("Create succeeded although the reload failed")
+	}
+	if !cr.Status.AtProvider.ReloadPending || meta.GetExternalName(cr) != "" {
+		t.Fatalf("after a failed reload: pending %t, external name %q", cr.Status.AtProvider.ReloadPending, meta.GetExternalName(cr))
+	}
+	if srv.Singletons["Http"][cors] != true {
+		t.Fatal("the server did not store the change")
+	}
+
+	// The stored value now matches the spec, but the reload is still owed.
+	srv.FailReload = false
+	if obs, err := ext(c).Observe(ctx, cr); err != nil || obs.ResourceExists {
+		t.Fatalf("Observe = %+v, %v; want missing, so that Create runs again", obs, err)
+	}
+	if _, err := ext(c).Create(ctx, cr); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if updates := slices.Index(srv.Calls, "x:Http/set"); srv.Reloads != 1 || updates < 0 || slices.Contains(srv.Calls[updates+1:], "x:Http/set") || cr.Status.AtProvider.ReloadPending {
+		t.Errorf("after the retry: reloads %d, calls %v (want one update), pending %t", srv.Reloads, srv.Calls, cr.Status.AtProvider.ReloadPending)
+	}
+	if obs, err := ext(c).Observe(ctx, cr); err != nil || !obs.ResourceUpToDate {
+		t.Errorf("Observe after the reload = %+v, %v; want up to date", obs, err)
+	}
+}
+
+func TestAPendingReloadIsNotUpToDate(t *testing.T) {
+	srv, c := controllertest.Client(t)
+	ctx := context.Background()
+	cr := setting("Http", `{"usePermissiveCors": false}`, true)
+	cr.Status.AtProvider.ReloadPending = true
+	obs, err := ext(c).Observe(ctx, cr)
+	if err != nil || !obs.ResourceExists || obs.ResourceUpToDate || !strings.Contains(obs.Diff, "reload") {
+		t.Fatalf("Observe = %+v, %v; want existing, out of date because of the reload", obs, err)
+	}
+	if _, err := ext(c).Update(ctx, cr); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	if srv.Reloads != 1 || slices.Contains(srv.Calls, "x:Http/set") || cr.Status.AtProvider.ReloadPending {
+		t.Errorf("Update: reloads %d, calls %v (want the reload only), pending %t", srv.Reloads, srv.Calls, cr.Status.AtProvider.ReloadPending)
+	}
+}
+
+// TestConcurrentSettingsKeepEachOthersKeys makes the reads of two Settings
+// that manage different keys of one property interleave, when they can: the
+// first read waits for the second. Without the per-object lock, both write
+// back what they read and one change is lost.
+// Each Update has its own client, as each reconcile does.
+func TestConcurrentSettingsKeepEachOthersKeys(t *testing.T) {
+	srv, c := controllertest.Client(t)
+	second := make(chan struct{})
+	var gets atomic.Int32
+	srv.BeforeGetAnswer = func() {
+		if gets.Add(1) == 1 {
+			select {
+			case <-second:
+			case <-time.After(300 * time.Millisecond):
+			}
+			return
+		}
+		select {
+		case <-second:
+		default:
+			close(second)
+		}
+	}
+	a := setting("Http", `{"rateLimitAnonymous": {"count": 50}}`, true)
+	b := setting("Http", `{"rateLimitAnonymous": {"period": "2m"}}`, true)
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	for i, cr := range []*v1alpha1.Setting{a, b} {
+		client := c
+		if i > 0 {
+			client = newClient(t, srv)
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, errs[i] = ext(client).Update(context.Background(), cr)
+		}()
+	}
+	wg.Wait()
+	if errs[0] != nil || errs[1] != nil {
+		t.Fatalf("Update errors: %v", errs)
+	}
+	want := map[string]any{"count": float64(50), "period": "2m"}
+	if got := srv.Singletons["Http"]["rateLimitAnonymous"]; !reflect.DeepEqual(got, want) {
+		t.Errorf("rateLimitAnonymous = %v, want %v: one Setting undid the other's change", got, want)
+	}
+}
+
+func newClient(t *testing.T, srv *stalwarttest.Server) *stalwart.Client {
+	t.Helper()
+	c, err := stalwart.New(stalwart.Settings{ServerURL: srv.URL, AllowHTTP: true}, stalwarttest.Key)
+	if err != nil {
+		t.Fatalf("stalwart.New: %v", err)
+	}
+	return c
+}
+
+// TestARefusedUpdateDoesNotHoldUpAnOwedReload: a refused write stores nothing,
+// so it must neither hold up a reload an earlier write owes nor leave a new
+// one owed.
+func TestARefusedUpdateDoesNotHoldUpAnOwedReload(t *testing.T) {
+	srv, c := controllertest.Client(t)
+	ctx := context.Background()
+	srv.Refuse = []string{cors}
+	cr := setting("Http", `{"usePermissiveCors": true}`, true)
+	cr.Status.AtProvider.ReloadPending = true
+	if _, err := ext(c).Update(ctx, cr); err == nil {
+		t.Fatal("Update accepted a refused property")
+	}
+	if srv.Reloads != 1 || cr.Status.AtProvider.ReloadPending {
+		t.Errorf("owed reload: reloads %d, pending %t; want 1, false", srv.Reloads, cr.Status.AtProvider.ReloadPending)
+	}
+	if want := []string{"x:Http/get", "x:Http/set", "x:Action/set"}; !slices.Equal(srv.Calls, want) {
+		t.Errorf("calls %v, want %v: the owed reload after the refused update", srv.Calls, want)
+	}
+	if _, err := ext(c).Update(ctx, cr); err == nil {
+		t.Fatal("Update accepted a refused property")
+	}
+	if srv.Reloads != 1 || cr.Status.AtProvider.ReloadPending {
+		t.Errorf("after a refusal alone: reloads %d, pending %t; want no new reload", srv.Reloads, cr.Status.AtProvider.ReloadPending)
+	}
+}
+
+func TestNumbersKeepTheirDigits(t *testing.T) {
+	for _, tc := range []struct {
+		a, b string
+		want bool
+	}{
+		{"100", "100", true},
+		{"100", "1e2", true},
+		{"0.5", "5e-1", true},
+		{"9007199254740993", "9007199254740992", false},
+		{"18446744073709551615", "18446744073709551614", false},
+		{"-1", "1", false},
+		{"9007199254740993e0", "9007199254740992", false},
+		{"9007199254740993e0", "9007199254740993", true},
+		{"9007199254740993.0", "9007199254740992.0", false},
+		{"1.50", "15e-1", true},
+		{"1e1000", "1e1000", true},
+		{"1e1000", "10e999", false},
+	} {
+		if got := equal(json.Number(tc.a), json.Number(tc.b)); got != tc.want {
+			t.Errorf("equal(%s, %s) = %t, want %t", tc.a, tc.b, got, tc.want)
+		}
+	}
+	// Both sides go through the decoders that Observe and set use.
+	var live map[string]any
+	if err := decode([]byte(`{"rateLimitAnonymous": {"count": 100, "period": 9007199254740993}}`), &live); err != nil {
+		t.Fatal(err)
+	}
+	period, err := desired(apiextensionsv1.JSON{Raw: []byte(`{"rateLimitAnonymous": {"period": 9007199254740992}}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if differing(period, live) == nil {
+		t.Error("a period one below the live one matched it")
+	}
+	want, err := desired(apiextensionsv1.JSON{Raw: []byte(`{"rateLimitAnonymous": {"count": 50}}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(merge(want["rateLimitAnonymous"], live["rateLimitAnonymous"]))
+	if err != nil || string(b) != `{"count":50,"period":9007199254740993}` {
+		t.Errorf("merged = %s, %v; want the live period's digits kept", b, err)
+	}
+}
+
+// cors is the Http property most tests manage.
+const cors = "usePermissiveCors"
+
+// ext builds the external client as Setup does, with a status save that
+// always succeeds.
+func ext(c *stalwart.Client) managed.TypedExternalClient[*v1alpha1.Setting] {
+	return NewExternal(c, func(context.Context, *v1alpha1.Setting) error { return nil })
+}
+
+// TestTheMarkIsSavedBeforeTheWrite stands in for a crash right after the
+// server stored a write and before its reload: only what was saved to the
+// status survives, and a new provider reloads from it.
+func TestTheMarkIsSavedBeforeTheWrite(t *testing.T) {
+	srv, c := controllertest.Client(t)
+	ctx := context.Background()
+	var saved *v1alpha1.Setting
+	save := func(_ context.Context, cr *v1alpha1.Setting) error {
+		if slices.Contains(srv.Calls, "x:Http/set") {
+			t.Error("the status was saved after the write")
+		}
+		saved = cr.DeepCopy()
+		return nil
+	}
+	srv.FailReload = true
+	_, _ = NewExternal(c, save).Update(ctx, setting("Http", `{"usePermissiveCors": true}`, true))
+	if saved == nil || !saved.Status.AtProvider.ReloadPending {
+		t.Fatal("no pending reload was saved before the write")
+	}
+
+	srv.FailReload = false
+	if obs, err := ext(c).Observe(ctx, saved); err != nil || obs.ResourceUpToDate {
+		t.Fatalf("Observe after the crash = %+v, %v; want out of date", obs, err)
+	}
+	if _, err := ext(c).Update(ctx, saved); err != nil || srv.Reloads != 1 || saved.Status.AtProvider.ReloadPending {
+		t.Errorf("Update after the crash: %v, reloads %d, pending %t; want one reload", err, srv.Reloads, saved.Status.AtProvider.ReloadPending)
+	}
+}
+
+func TestNothingIsWrittenWhenTheMarkCannotBeSaved(t *testing.T) {
+	srv, c := controllertest.Client(t)
+	cr := setting("Http", `{"usePermissiveCors": true}`, true)
+	fail := func(context.Context, *v1alpha1.Setting) error { return errors.New("conflict") }
+	_, err := NewExternal(c, fail).Update(context.Background(), cr)
+	if err == nil || slices.Contains(srv.Calls, "x:Http/set") || srv.Reloads != 0 || cr.Status.AtProvider.ReloadPending {
+		t.Errorf("Update = %v, calls %v, reloads %d, pending %t; want an error and nothing written", err, srv.Calls, srv.Reloads, cr.Status.AtProvider.ReloadPending)
+	}
+}
+
+// TestAnOwedReloadIsSentWhenTheNewMarkCannotBeSaved: a failed save stops the
+// new write, not the reload an earlier write still owes.
+func TestAnOwedReloadIsSentWhenTheNewMarkCannotBeSaved(t *testing.T) {
+	srv, c := controllertest.Client(t)
+	cr := setting("Http", `{"usePermissiveCors": true}`, true)
+	cr.Status.AtProvider.ReloadPending = true
+	fail := func(context.Context, *v1alpha1.Setting) error { return errors.New("conflict") }
+	_, err := NewExternal(c, fail).Update(context.Background(), cr)
+	if err == nil || slices.Contains(srv.Calls, "x:Http/set") || srv.Reloads != 1 {
+		t.Errorf("Update = %v, calls %v, reloads %d; want an error, no write and the owed reload", err, srv.Calls, srv.Reloads)
+	}
+}
+
+// TestAnOwedReloadIsNotHeldUpByARefusedValue: Observe routes a pending reload
+// to Update before it checks the value, so the reload is sent even when the
+// new value is one the provider refuses.
+func TestAnOwedReloadIsNotHeldUpByARefusedValue(t *testing.T) {
+	srv, c := controllertest.Client(t)
+	ctx := context.Background()
+	cr := setting("Http", `{"rateLimitAnonymous/count": 50}`, true)
+	cr.Status.AtProvider.ReloadPending = true
+	obs, err := ext(c).Observe(ctx, cr)
+	if err != nil || !obs.ResourceExists || obs.ResourceUpToDate {
+		t.Fatalf("Observe = %+v, %v; want existing and out of date", obs, err)
+	}
+	if _, err := ext(c).Update(ctx, cr); err == nil {
+		t.Fatal("Update accepted a property name with a slash")
+	}
+	if srv.Reloads != 1 || slices.Contains(srv.Calls, "x:Http/set") || cr.Status.AtProvider.ReloadPending {
+		t.Errorf("calls %v, reloads %d, pending %t; want the owed reload and nothing written", srv.Calls, srv.Reloads, cr.Status.AtProvider.ReloadPending)
+	}
+	if _, err := ext(c).Observe(ctx, cr); err == nil {
+		t.Error("Observe accepted a property name with a slash once nothing was owed")
+	}
+}
+
+// TestACreateSavesTheMarkItClears: after Create, the managed reconciler puts
+// back the status the API server holds, so a mark Create cleared only in
+// memory would come back and cost a reload on every retry.
+func TestACreateSavesTheMarkItClears(t *testing.T) {
+	for name, tc := range map[string]struct {
+		value         string
+		refuse, owed  bool
+		wantErr       bool
+		wantReloads   int
+		wantHTTPWrite bool
+	}{
+		"a successful write":               {value: `{"usePermissiveCors": true}`, wantReloads: 1, wantHTTPWrite: true},
+		"a refused write":                  {value: `{"usePermissiveCors": true}`, refuse: true, wantErr: true, wantHTTPWrite: true},
+		"an owed reload, then a bad value": {value: `{"rateLimitAnonymous/count": 50}`, owed: true, wantErr: true, wantReloads: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv, c := controllertest.Client(t)
+			if tc.refuse {
+				srv.Refuse = []string{cors}
+			}
+			cr := setting("Http", tc.value, false)
+			cr.Status.AtProvider.ReloadPending = tc.owed
+			stored := *cr.Status.DeepCopy()
+			save := func(_ context.Context, cr *v1alpha1.Setting) error {
+				stored = *cr.Status.DeepCopy()
+				return nil
+			}
+			_, err := NewExternal(c, save).Create(context.Background(), cr)
+			if (err != nil) != tc.wantErr || srv.Reloads != tc.wantReloads || slices.Contains(srv.Calls, "x:Http/set") != tc.wantHTTPWrite {
+				t.Fatalf("Create = %v, reloads %d, calls %v", err, srv.Reloads, srv.Calls)
+			}
+			cr.Status = stored
+			if cr.Status.AtProvider.ReloadPending {
+				t.Error("the stored status still owes a reload")
+			}
+		})
+	}
+}
+
+// TestAPendingReloadStillShowsDrift: a pending reload does not hide which
+// properties differ, so an Observe-only Setting keeps showing drift.
+func TestAPendingReloadStillShowsDrift(t *testing.T) {
+	_, c := controllertest.Client(t)
+	cr := setting("Http", `{"usePermissiveCors": true}`, true)
+	cr.SetManagementPolicies(xpv2.ManagementPolicies{xpv2.ManagementActionObserve})
+	cr.Status.AtProvider.ReloadPending = true
+	obs, err := ext(c).Observe(context.Background(), cr)
+	if err != nil || obs.ResourceUpToDate || !reflect.DeepEqual(cr.Status.AtProvider.Differs, []string{cors}) || !cr.Status.AtProvider.ReloadPending {
+		t.Errorf("Observe = %+v, %v, status %+v; want the differing property and the pending reload", obs, err, cr.Status.AtProvider)
+	}
+}
+
+// TestAPendingReloadReportsAFailedReadWhenItCannotWrite: a failed read is
+// passed over only when the reconciler will call the method that sends the
+// reload: Update for a Setting with an external name, Create for one without.
+func TestAPendingReloadReportsAFailedReadWhenItCannotWrite(t *testing.T) {
+	o, cr8, up := xpv2.ManagementActionObserve, xpv2.ManagementActionCreate, xpv2.ManagementActionUpdate
+	for name, tc := range map[string]struct {
+		named    bool
+		policies xpv2.ManagementPolicies
+		wantErr  bool
+	}{
+		"observe only":                      {named: true, policies: xpv2.ManagementPolicies{o}, wantErr: true},
+		"existing, create but no update":    {named: true, policies: xpv2.ManagementPolicies{o, cr8}, wantErr: true},
+		"missing, observe only":             {named: false, policies: xpv2.ManagementPolicies{o}, wantErr: true},
+		"missing, update but no create":     {named: false, policies: xpv2.ManagementPolicies{o, up}},
+		"existing, update":                  {named: true, policies: xpv2.ManagementPolicies{o, up}},
+		"missing, create":                   {named: false, policies: xpv2.ManagementPolicies{o, cr8}},
+		"existing, all":                     {named: true, policies: xpv2.ManagementPolicies{xpv2.ManagementActionAll}},
+		"existing, the default (no policy)": {named: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv, c := controllertest.Client(t)
+			cr := setting("Http", `{"rateLimitAnonymous/count": 50}`, tc.named)
+			cr.Status.AtProvider.ReloadPending = true
+			cr.SetManagementPolicies(tc.policies)
+			if _, err := ext(c).Observe(context.Background(), cr); (err != nil) != tc.wantErr {
+				t.Errorf("Observe error = %v, want an error: %t", err, tc.wantErr)
+			}
+			if srv.Reloads != 0 {
+				t.Errorf("reloads %d; Observe never reloads", srv.Reloads)
+			}
+		})
+	}
+}
+
+// TestARevertIsNeverActivatedOnItsOwn: when the spec withdraws a change that
+// is stored but not yet reloaded, set writes the spec's values first and then
+// reloads once, so the withdrawn change never serves on its own.
+func TestARevertIsNeverActivatedOnItsOwn(t *testing.T) {
+	srv, c := controllertest.Client(t)
+	srv.Singletons["Http"][cors] = true // stored, never reloaded
+	cr := setting("Http", `{"usePermissiveCors": false}`, true)
+	cr.Status.AtProvider.ReloadPending = true
+	if _, err := ext(c).Update(context.Background(), cr); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	if want := []string{"x:Http/get", "x:Http/set", "x:Action/set"}; !slices.Equal(srv.Calls, want) || cr.Status.AtProvider.ReloadPending {
+		t.Errorf("calls %v, pending %t; want %v: one reload, after the write", srv.Calls, cr.Status.AtProvider.ReloadPending, want)
+	}
+}
+
+// TestSettingsOfDifferentObjectsNeverOverlap: Stalwart builds a reload from
+// the settings it reads when the reload starts, so two Settings must not
+// interleave even when they manage different objects. The first read waits
+// for a second one, which only an overlap can send.
+func TestSettingsOfDifferentObjectsNeverOverlap(t *testing.T) {
+	srv, _ := controllertest.Client(t)
+	srv.Singletons["Authentication"] = map[string]any{"maxFailedAttempts": float64(3)}
+	second := make(chan struct{})
+	var gets atomic.Int32
+	srv.BeforeGetAnswer = func() {
+		if gets.Add(1) == 1 {
+			select {
+			case <-second:
+			case <-time.After(300 * time.Millisecond):
+			}
+			return
+		}
+		select {
+		case <-second:
+		default:
+			close(second)
+		}
+	}
+	a := setting("Http", `{"usePermissiveCors": true}`, true)
+	b := setting("Authentication", `{"maxFailedAttempts": 5}`, true)
+	var wg sync.WaitGroup
+	for _, cr := range []*v1alpha1.Setting{a, b} {
+		// newClient may call t.Fatalf, which only the test's own goroutine may.
+		client := newClient(t, srv)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := ext(client).Update(context.Background(), cr); err != nil {
+				t.Errorf("Update %s: %v", cr.Spec.ForProvider.Object, err)
+			}
+		}()
+	}
+	wg.Wait()
+	srv.Lock()
+	defer srv.Unlock()
+	if len(srv.Calls) != 6 {
+		t.Fatalf("calls %v, want two reads, writes and reloads", srv.Calls)
+	}
+	for i := 0; i < 6; i += 3 {
+		object := strings.TrimSuffix(srv.Calls[i], "/get")
+		if want := []string{object + "/get", object + "/set", "x:Action/set"}; !slices.Equal(srv.Calls[i:i+3], want) {
+			t.Errorf("calls %v: the Settings interleaved", srv.Calls)
+		}
+	}
+}
+
+func TestAnArrayIsComparedAndReplacedWhole(t *testing.T) {
+	live := map[string]any{"a": []any{map[string]any{"k": "v", "extra": true}}}
+	want := map[string]any{"a": []any{map[string]any{"k": "v"}}}
+	if subset(want, live) {
+		t.Error("an array item that leaves out a live key matched")
+	}
+	got := merge(want["a"], live["a"]).([]any)
+	if len(got) != 1 || len(got[0].(map[string]any)) != 1 {
+		t.Errorf("merge of an array = %v, want the spec's array whole", got)
+	}
+}
+
+// TestOnlyAnErrorThatStoredNothingIsARefusal: a refusal lets the reload mark
+// go, so it must cover only answers that promise the server stored nothing.
+// Stalwart decides a SetError before it writes; a method error can come after.
+func TestOnlyAnErrorThatStoredNothingIsARefusal(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err            error
+		refused, reply bool
+	}{
+		"a refused property":   {&stalwart.SetError{Type: "invalidProperties"}, true, true},
+		"a wrapped refusal":    {fmt.Errorf("update: %w", &stalwart.SetError{Type: "invalidProperties"}), true, true},
+		"a method error":       {&stalwart.MethodError{Type: "invalidArguments"}, false, true},
+		"a wrapped serverFail": {fmt.Errorf("update: %w", &stalwart.MethodError{Type: "serverFail"}), false, true},
+		"a partial failure":    {&stalwart.MethodError{Type: "serverPartialFail"}, false, true},
+		"a malformed error":    {&stalwart.MethodError{Type: "unknown"}, false, true},
+		"a transport error":    {errors.New("connection reset"), false, false},
+	} {
+		if got := refused(tc.err); got != tc.refused {
+			t.Errorf("%s: refused = %t, want %t", name, got, tc.refused)
+		}
+		if got := answered(tc.err); got != tc.reply {
+			t.Errorf("%s: answered = %t, want %t", name, got, tc.reply)
+		}
+	}
+}
+
+// TestAWaitingWriteGivesUpWhenItsContextEnds: a reconcile that waits for
+// another Setting's write must end at its own deadline, and then send nothing.
+func TestAWaitingWriteGivesUpWhenItsContextEnds(t *testing.T) {
+	srv, c := controllertest.Client(t)
+	writes <- struct{}{}
+	defer func() { <-writes }()
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := ext(c).Update(ctx, setting("Http", `{"usePermissiveCors": true}`, true))
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("Update error = %v, want the context's deadline", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Update kept waiting for the lock after its context ended")
+	}
+	if len(srv.Calls) != 0 {
+		t.Errorf("calls %v, want none: the write gave up", srv.Calls)
+	}
+}
+
+// TestANestedVariantReplacesOnlyItsObject: merge keeps the keys of every level
+// whose @type matches, and replaces whole only the nested object whose @type
+// differs, as the README says.
+func TestANestedVariantReplacesOnlyItsObject(t *testing.T) {
+	live := map[string]any{"x": "old", "y": "kept", "inner": map[string]any{"@type": "A", "k": "1", "j": "dropped"}}
+	want := map[string]any{"x": "new", "inner": map[string]any{"@type": "B", "k": "2"}}
+	got := merge(want, live)
+	wantMerged := map[string]any{"x": "new", "y": "kept", "inner": map[string]any{"@type": "B", "k": "2"}}
+	if !reflect.DeepEqual(got, wantMerged) {
+		t.Errorf("merge = %v, want %v", got, wantMerged)
+	}
+}
+
+// TestAMethodErrorAfterAStoredWriteStillReloads: Stalwart can answer a /set
+// with a method error after it stored the update (it fails while clearing its
+// caches), or with an answer the client cannot use, so the provider must keep
+// the reload owed and send it at once.
+func TestAMethodErrorAfterAStoredWriteStillReloads(t *testing.T) {
+	for name, garble := range map[string]func(*stalwarttest.Server){
+		"a method error":     func(s *stalwarttest.Server) { s.FailAfterSet = "serverFail" },
+		"an unusable answer": func(s *stalwarttest.Server) { s.GarbleAfterSet = true },
+	} {
+		srv, c := controllertest.Client(t)
+		garble(srv)
+		cr := setting("Http", `{"usePermissiveCors": true}`, true)
+		if _, err := ext(c).Update(context.Background(), cr); err == nil {
+			t.Fatalf("%s: Update reported success", name)
+		}
+		if got := srv.Singletons["Http"]["usePermissiveCors"]; got != true {
+			t.Fatalf("%s: usePermissiveCors = %v; the fake did not store the update", name, got)
+		}
+		if srv.Reloads != 1 || cr.Status.AtProvider.ReloadPending {
+			t.Errorf("%s: reloads %d, pending %t; want 1, false: the stored change was left inactive", name, srv.Reloads, cr.Status.AtProvider.ReloadPending)
+		}
+	}
+}
+
+// TestAnOwedReloadThatCanBeSentSkipsTheRead: the reconcile has one deadline,
+// so while a reload is owed and set may send it, Observe calls the server not
+// at all and leaves the time to set.
+func TestAnOwedReloadThatCanBeSentSkipsTheRead(t *testing.T) {
+	srv, c := controllertest.Client(t)
+	cr := setting("Http", `{"usePermissiveCors": true}`, true)
+	cr.Status.AtProvider.ReloadPending = true
+	obs, err := ext(c).Observe(context.Background(), cr)
+	if err != nil || !obs.ResourceExists || obs.ResourceUpToDate || len(srv.Calls) != 0 {
+		t.Errorf("Observe = %+v, %v after calls %v; want out of date, with no call", obs, err, srv.Calls)
+	}
+}
+
+// TestAReadThatStallsLeavesTimeForAnOwedReload: the read and the reload share
+// the reconcile's deadline, so while a reload is owed the read gives up early
+// enough for the reload to be sent.
+func TestAReadThatStallsLeavesTimeForAnOwedReload(t *testing.T) {
+	old := reloadReserve
+	reloadReserve = 400 * time.Millisecond
+	defer func() { reloadReserve = old }()
+	srv, c := controllertest.Client(t)
+	srv.BeforeGetAnswer = func() { time.Sleep(700 * time.Millisecond) }
+	cr := setting("Http", `{"usePermissiveCors": true}`, true)
+	cr.Status.AtProvider.ReloadPending = true
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	if _, err := ext(c).Update(ctx, cr); err == nil {
+		t.Fatal("Update reported success after a read that stalled")
+	}
+	if srv.Reloads != 1 || cr.Status.AtProvider.ReloadPending {
+		t.Errorf("reloads %d, pending %t; want 1, false: the read used the whole deadline", srv.Reloads, cr.Status.AtProvider.ReloadPending)
+	}
+}
+
+// TestASaveThatStallsLeavesTimeForAnOwedReload: the save before a new write
+// is cut short like the read, so an earlier write's reload is still sent.
+func TestASaveThatStallsLeavesTimeForAnOwedReload(t *testing.T) {
+	old := reloadReserve
+	reloadReserve = 400 * time.Millisecond
+	defer func() { reloadReserve = old }()
+	srv, c := controllertest.Client(t)
+	cr := setting("Http", `{"usePermissiveCors": true}`, true)
+	cr.Status.AtProvider.ReloadPending = true
+	stall := func(ctx context.Context, _ *v1alpha1.Setting) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	if _, err := NewExternal(c, stall).Update(ctx, cr); err == nil {
+		t.Fatal("Update reported success after a save that stalled")
+	}
+	if slices.Contains(srv.Calls, "x:Http/set") || srv.Reloads != 1 {
+		t.Errorf("calls %v, reloads %d; want no write and the owed reload", srv.Calls, srv.Reloads)
+	}
+}

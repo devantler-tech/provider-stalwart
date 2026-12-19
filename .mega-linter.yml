@@ -1,0 +1,48 @@
+# MegaLinter configuration for the org's validate-go-project workflow.
+#
+# APPLY_FIXES is off: CI reports findings and never rewrites the branch.
+APPLY_FIXES: none
+FLAVOR_SUGGESTIONS: false
+IGNORE_GITIGNORED_FILES: true
+REPORTERS_MARKDOWN_SUMMARY_TYPE: sections
+LINTER_RULES_PATH: .
+DISABLE_LINTERS:
+  # zizmor runs as its own required check (Scan for Workflow Vulnerabilities)
+  # with GitHub API access; MegaLinter's copy has none and duplicates it.
+  - ACTION_ZIZMOR
+  # golangci-lint runs in CI's required lint job with the same .golangci.yml,
+  # one package at a time. MegaLinter's copy runs once over the whole module,
+  # which needs more memory than the runner has (see the lint job). ksail
+  # disables MegaLinter's copy for the same duplication.
+  - GO_GOLANGCI_LINT
+  # Dependency vulnerabilities are gated by the dedicated Vulnerability Scan job
+  # (govulncheck in package mode, which reports advisories only in packages the
+  # provider imports) and triaged
+  # through Dependabot. These three scan every module in go.sum, reachable or
+  # not, so each new advisory anywhere in the graph would block every PR.
+  - REPOSITORY_GRYPE
+  - REPOSITORY_OSV_SCANNER
+  - REPOSITORY_TRIVY
+
+EXCLUDED_DIRECTORIES:
+  - megalinter-reports
+  - .jscpd
+
+# The generated CRDs are controller-gen output: the org workflow commits what
+# MegaLinter's fixers change, and a reformatted CRD fails make check-diff.
+FILTER_REGEX_EXCLUDE: (megalinter-reports/.*|package/crds/.*)
+
+# revive runs with revive.toml: its default rules except package-comments, which
+# staticcheck ST1000 checks per package instead (see revive.toml).
+
+# controller-gen and angryjet output (zz_generated.*.go) and the generated CRDs
+# repeat the same blocks by design. Table-driven tests repeat their cases by
+# design too, so tests are skipped, as in provider-umami and ksail. build/ is the
+# Crossplane build submodule. Passing --ignore replaces the default list, which
+# skipped the workflows and MegaLinter's own reports.
+COPYPASTE_JSCPD_ARGUMENTS: '--ignore "**/megalinter-reports/**,**/zz_generated.*.go,**/*_test.go,**/package/crds/**,**/build/**,**/.github/workflows/**"'
+
+# The release workflow names its own signing identity
+# (https://github.com/<repo>/.github/workflows/<file>@refs/tags/), which is a
+# cosign certificate identity, not a link.
+SPELL_LYCHEE_FILTER_REGEX_EXCLUDE: (\.github/workflows/.*)

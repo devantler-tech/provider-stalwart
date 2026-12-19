@@ -1,0 +1,14 @@
+/.cache
+/.work
+/_output
+cover.out
+/vendor
+/.vendor-new
+.vscode
+.idea
+.DS_Store
+
+# MegaLinter output. The org workflow commits every change MegaLinter leaves in
+# the tree, so its reports must stay out of Git.
+/megalinter-reports
+/.megalinter_github_conf/

@@ -1,0 +1,492 @@
+// SPDX-FileCopyrightText: 2026 The devantler-tech Authors and The Crossplane Authors
+//
+// SPDX-License-Identifier: Apache-2.0
+
+// Package setting reconciles Setting managed resources with the singleton
+// management objects of a Stalwart server.
+package setting
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"maps"
+	"math/big"
+	"reflect"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/crossplane/crossplane-runtime/v2/pkg/controller"
+	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
+	"github.com/crossplane/crossplane-runtime/v2/pkg/meta"
+	"github.com/crossplane/crossplane-runtime/v2/pkg/reconciler/managed"
+	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	ctrl "sigs.k8s.io/controller-runtime"
+
+	"github.com/devantler-tech/provider-stalwart/apis/v1alpha1"
+	"github.com/devantler-tech/provider-stalwart/internal/clients/stalwart"
+	"github.com/devantler-tech/provider-stalwart/internal/controller/reconciler"
+)
+
+const (
+	errExternalName = "the crossplane.io/external-name annotation is not this Setting's spec.forProvider.object %q"
+	errGet          = "cannot get the %s settings"
+	errLive         = "the server sent a %s setting that is not JSON"
+	errUpdate       = "cannot update the %s settings"
+	errReload       = "the %s settings are stored, but the server's settings cannot be reloaded"
+	errSave         = "cannot save the pending reload of the %s settings, so nothing was written"
+	errWait         = "gave up waiting for another Setting's write; the %s settings are unchanged"
+	diffPending     = "a reload of the server's settings is pending"
+	errPath         = "spec.forProvider.value: a property name must not contain /: set a nested key inside its property's object"
+	errValue        = "spec.forProvider.value must be a JSON object of properties, without id"
+)
+
+// variantKey names the variant of an object value: values of different
+// variants are never merged.
+const variantKey = "@type"
+
+// SetupGated adds a controller that reconciles Settings once their CRD
+// exists.
+func SetupGated(mgr ctrl.Manager, o controller.Options, s stalwart.Settings) error {
+	return reconciler.SetupGated(mgr, o, reconciler.Kind{
+		GroupKind: v1alpha1.SettingGroupKind,
+		GVK:       v1alpha1.SettingGroupVersionKind,
+		Object:    &v1alpha1.Setting{},
+		List:      &v1alpha1.SettingList{},
+		Options: []managed.ReconcilerOption{
+			managed.WithTypedExternalConnector[*v1alpha1.Setting](&reconciler.Connector[*v1alpha1.Setting]{
+				Kube:     mgr.GetClient(),
+				Configs:  mgr.GetAPIReader(),
+				Usage:    reconciler.NewUsageTracker(mgr.GetClient()),
+				Settings: s,
+				External: func(c *stalwart.Client) managed.TypedExternalClient[*v1alpha1.Setting] {
+					return NewExternal(c, func(ctx context.Context, cr *v1alpha1.Setting) error {
+						return mgr.GetClient().Status().Update(ctx, cr)
+					})
+				},
+			}),
+		},
+	})
+}
+
+// SaveStatus writes a Setting's status to the Kubernetes API.
+type SaveStatus func(ctx context.Context, cr *v1alpha1.Setting) error
+
+// NewExternal returns the external client of Settings. It saves the status
+// through save before every write to the server.
+func NewExternal(c *stalwart.Client, save SaveStatus) managed.TypedExternalClient[*v1alpha1.Setting] {
+	return &external{client: c, save: save}
+}
+
+// external is connected once per reconcile.
+type external struct {
+	client *stalwart.Client
+	// save writes the status before a write to the server, so that the
+	// pending reload mark survives a crash during the write.
+	save SaveStatus
+}
+
+// Observe reads the object and compares the properties the spec manages.
+// Every server always has every singleton, so the object is reported
+// missing only until Create has recorded the object type as the external
+// name, and while the Setting is being deleted: Delete changes nothing on
+// the server, so there is nothing to wait for.
+func (e *external) Observe(ctx context.Context, cr *v1alpha1.Setting) (managed.ExternalObservation, error) {
+	if meta.WasDeleted(cr) {
+		return managed.ExternalObservation{}, nil
+	}
+	p := cr.Spec.ForProvider
+	if err := reconciler.CheckExternalName(cr, p.Object, errExternalName); err != nil {
+		return managed.ExternalObservation{}, err
+	}
+	// While a reload is owed and the policies let set send it, Observe reads
+	// nothing: the reconcile has one deadline, and a slow read here would
+	// leave set, which reads, writes what differs and reloads, no time for
+	// the reload. The status keeps the differences last observed.
+	pending := cr.Status.AtProvider.ReloadPending
+	if pending && mayWrite(cr) {
+		if meta.GetExternalName(cr) == "" {
+			return managed.ExternalObservation{}, nil
+		}
+		cr.SetConditions(xpv2.Available())
+		return managed.ExternalObservation{ResourceExists: true, Diff: diffPending}, nil
+	}
+	want, live, err := e.read(ctx, cr)
+	if err != nil {
+		return managed.ExternalObservation{}, err
+	}
+	differs := differing(want, live)
+	cr.Status.AtProvider = v1alpha1.SettingObservation{Differs: differs, ReloadPending: pending}
+	if meta.GetExternalName(cr) == "" {
+		return managed.ExternalObservation{}, nil
+	}
+	cr.SetConditions(xpv2.Available())
+	return managed.ExternalObservation{
+		ResourceExists:   true,
+		ResourceUpToDate: len(differs) == 0 && !pending,
+		Diff:             diff(differs, pending),
+	}, nil
+}
+
+// diff describes what keeps a Setting from being up to date: the names of the
+// properties that differ, never their values, which can be private, and a
+// pending reload.
+func diff(differs []string, pending bool) string {
+	var out []string
+	if len(differs) > 0 {
+		out = append(out, "properties "+strings.Join(differs, ", "))
+	}
+	if pending {
+		out = append(out, diffPending)
+	}
+	return strings.Join(out, "; ")
+}
+
+// read returns the desired and the live properties.
+func (e *external) read(ctx context.Context, cr *v1alpha1.Setting) (want, live map[string]any, err error) {
+	p := cr.Spec.ForProvider
+	if want, err = desired(p.Value); err != nil {
+		return nil, nil, err
+	}
+	raw, err := e.client.GetSingleton(ctx, p.Object)
+	if err != nil {
+		return nil, nil, errors.Wrapf(err, errGet, p.Object)
+	}
+	live = make(map[string]any, len(raw))
+	for k, v := range raw {
+		var x any
+		if decode(v, &x) != nil {
+			return nil, nil, errors.Errorf(errLive, p.Object)
+		}
+		live[k] = x
+	}
+	return want, live, nil
+}
+
+// Create sets the properties that differ, if any, and records the object
+// type as the external name. Adopting a singleton that already has every
+// value writes nothing.
+func (e *external) Create(ctx context.Context, cr *v1alpha1.Setting) (managed.ExternalCreation, error) {
+	cr.SetConditions(xpv2.Creating())
+	if err := e.set(ctx, cr); err != nil {
+		return managed.ExternalCreation{}, err
+	}
+	meta.SetExternalName(cr, cr.Spec.ForProvider.Object)
+	return managed.ExternalCreation{}, nil
+}
+
+// Update sets the properties that differ.
+func (e *external) Update(ctx context.Context, cr *v1alpha1.Setting) (managed.ExternalUpdate, error) {
+	return managed.ExternalUpdate{}, e.set(ctx, cr)
+}
+
+// Delete changes nothing: a singleton cannot be deleted, so it keeps the
+// values it has.
+func (e *external) Delete(context.Context, *v1alpha1.Setting) (managed.ExternalDelete, error) {
+	return managed.ExternalDelete{}, nil
+}
+
+func (e *external) Disconnect(context.Context) error { return nil }
+
+// writes serializes every write and reload of every Setting. Two Settings that
+// manage different keys of one property cannot write back a value the other
+// has just changed, unless they disagree on its @type, which replaces the
+// value whole, and reloads never overlap: Stalwart builds a reload from
+// the settings it reads when the reload starts, so a slow reload could
+// otherwise install an older snapshot after a newer one. A reload the provider
+// abandons, after its timeout or when its pod stops, may still run on the
+// server; the README says to reload by hand after either.
+//
+// It is a one-slot channel rather than a mutex, so a reconcile whose context
+// ends while another Setting writes gives up instead of waiting past its
+// deadline.
+var writes = make(chan struct{}, 1)
+
+// set sends the properties that differ, then reloads the server's settings,
+// which the server needs before it serves them. It reads the object again
+// first, so that the write keeps what changed on the server since Observe.
+// A write marks a reload pending and saves the mark to the status before it
+// is sent, and only a successful reload clears the mark: a write the server
+// stored but never reloaded, even because the provider crashed, is reloaded
+// later.
+//
+// A reload an earlier write still owes is folded into the reload after the
+// new write, so a change the spec has since withdrawn, by writing the old
+// value, is never activated on its own. Removing the property writes nothing,
+// so the owed reload then activates the stored change. It is sent anyway
+// when the value cannot be read or compared, or when the server answers the
+// new write with an error: a refusal of the object (a SetError) stored
+// nothing, so it leaves only the earlier reload owed; after any other answer
+// the server may have stored the write, so the mark stays (failedUpdate).
+//
+// The managed reconciler puts the stored status back after Create, so set
+// saves a mark it cleared itself; otherwise the next reconcile would reload
+// again. Should that save fail, the cost is that one extra reload.
+func (e *external) set(ctx context.Context, cr *v1alpha1.Setting) error {
+	select {
+	case writes <- struct{}{}:
+	case <-ctx.Done():
+		return errors.Wrapf(ctx.Err(), errWait, cr.Spec.ForProvider.Object)
+	}
+	defer func() { <-writes }()
+	return e.write(ctx, cr)
+}
+
+// write is set's work, done while it holds the writes lock.
+func (e *external) write(ctx context.Context, cr *v1alpha1.Setting) error {
+	p := cr.Spec.ForProvider
+	stored := cr.Status.AtProvider.ReloadPending
+	defer func() {
+		if stored && !cr.Status.AtProvider.ReloadPending {
+			_ = e.save(ctx, cr)
+		}
+	}()
+	want, live, err := e.readLeavingTime(ctx, cr)
+	if err != nil {
+		return errors.Join(err, e.reload(ctx, cr))
+	}
+	if differs := differing(want, live); len(differs) > 0 {
+		update := make(map[string]any, len(differs))
+		for _, k := range differs {
+			update[k] = merge(want[k], live[k])
+		}
+		owed := cr.Status.AtProvider.ReloadPending
+		cr.Status.AtProvider.ReloadPending = true
+		if err := e.saveLeavingTime(ctx, cr, owed); err != nil {
+			// Nothing new is written, but a reload an earlier write owes
+			// is still sent.
+			cr.Status.AtProvider.ReloadPending = owed
+			return errors.Join(errors.Wrapf(err, errSave, p.Object), e.reload(ctx, cr))
+		}
+		stored = true
+		if err := e.client.UpdateSingleton(ctx, p.Object, update); err != nil {
+			return e.failedUpdate(ctx, cr, err, owed)
+		}
+	}
+	if err := e.reload(ctx, cr); err != nil {
+		return err
+	}
+	cr.Status.AtProvider = v1alpha1.SettingObservation{}
+	return nil
+}
+
+// reloadReserve is the part of a reconcile's deadline that write keeps for a
+// reload cr already owes: its read gives up that much earlier, so that a read
+// the server does not answer leaves time to send the reload.
+var reloadReserve = 15 * time.Second
+
+// leavingTime returns ctx, cut short by reloadReserve while a reload is owed.
+func leavingTime(ctx context.Context, owed bool) (context.Context, context.CancelFunc) {
+	if d, ok := ctx.Deadline(); ok && owed {
+		return context.WithDeadline(ctx, d.Add(-reloadReserve))
+	}
+	return ctx, func() {}
+}
+
+// readLeavingTime is read, cut short while a reload is owed.
+func (e *external) readLeavingTime(ctx context.Context, cr *v1alpha1.Setting) (want, live map[string]any, err error) {
+	ctx, cancel := leavingTime(ctx, cr.Status.AtProvider.ReloadPending)
+	defer cancel()
+	return e.read(ctx, cr)
+}
+
+// saveLeavingTime saves the status, cut short while a reload is owed.
+func (e *external) saveLeavingTime(ctx context.Context, cr *v1alpha1.Setting, owed bool) error {
+	ctx, cancel := leavingTime(ctx, owed)
+	defer cancel()
+	return e.save(ctx, cr)
+}
+
+// mayWrite reports whether the managed reconciler will call a method that
+// sends a reload cr owes. For a Setting with an external name that is Update:
+// the reconciler calls Create only for a missing resource. For one without,
+// it calls Create when the policies allow it and otherwise goes on to Update,
+// so either counts. No policies is the default: all of them.
+func mayWrite(cr *v1alpha1.Setting) bool {
+	p := cr.GetManagementPolicies()
+	if len(p) == 0 || slices.Contains(p, xpv2.ManagementActionAll) || slices.Contains(p, xpv2.ManagementActionUpdate) {
+		return true
+	}
+	return meta.GetExternalName(cr) == "" && slices.Contains(p, xpv2.ManagementActionCreate)
+}
+
+// reload sends the reload the mark says is owed, if any, and clears the mark.
+func (e *external) reload(ctx context.Context, cr *v1alpha1.Setting) error {
+	if !cr.Status.AtProvider.ReloadPending {
+		return nil
+	}
+	if err := e.client.ReloadSettings(ctx); err != nil {
+		return errors.Wrapf(err, errReload, cr.Spec.ForProvider.Object)
+	}
+	cr.Status.AtProvider.ReloadPending = false
+	return nil
+}
+
+// failedUpdate handles an update that returned err. After a refusal only the
+// reload an earlier write owed stays owed; after any other answer the server
+// may have stored the update, so the mark stays. Either way the reload still
+// owed is sent at once. When the request failed on the way, nothing is sent
+// and the mark stays for the next reconcile.
+func (e *external) failedUpdate(ctx context.Context, cr *v1alpha1.Setting, err error, owed bool) error {
+	err = errors.Wrapf(err, errUpdate, cr.Spec.ForProvider.Object)
+	if !answered(err) {
+		return err
+	}
+	if refused(err) {
+		cr.Status.AtProvider.ReloadPending = owed
+	}
+	return errors.Join(err, e.reload(ctx, cr))
+}
+
+// refused reports whether the server refused the object itself (a SetError),
+// which Stalwart decides before it writes, so it stored none of it.
+func refused(err error) bool {
+	var set *stalwart.SetError
+	return errors.As(err, &set)
+}
+
+// answered reports whether the server finished answering a write, with an
+// error or with an answer the client cannot use (an AnswerError), rather than
+// the request failing on the way. Neither says the write was not stored:
+// Stalwart writes the object and only then clears its caches
+// (crates/jmap/src/registry/set.rs), and a failure there is a method error.
+// So set keeps the reload owed after one, and sends it at once. After a
+// request that failed on the way, a write the server is still running could
+// land after the reload, so the reload waits for the next reconcile.
+func answered(err error) bool {
+	var method *stalwart.MethodError
+	var answer *stalwart.AnswerError
+	return refused(err) || errors.As(err, &method) || errors.As(err, &answer)
+}
+
+// desired decodes the spec's value, which must be an object of properties.
+// The id is the object's, never a property to set.
+func desired(v apiextensionsv1.JSON) (map[string]any, error) {
+	var want map[string]any
+	if decode(v.Raw, &want) != nil || want == nil {
+		return nil, errors.New(errValue)
+	}
+	if _, ok := want["id"]; ok {
+		return nil, errors.New(errValue)
+	}
+	// The server reads a name with a slash as a path into a property, which
+	// the comparison with the live properties cannot follow.
+	for k := range want {
+		if strings.Contains(k, "/") {
+			return nil, errors.New(errPath)
+		}
+	}
+	return want, nil
+}
+
+// decode decodes one JSON value and keeps each number's digits, which a
+// float64 would round above 2^53.
+func decode(raw []byte, v any) error {
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	if err := d.Decode(v); err != nil {
+		return err
+	}
+	if _, err := d.Token(); !errors.Is(err, io.EOF) {
+		return errors.New("more than one JSON value")
+	}
+	return nil
+}
+
+// differing returns, sorted, the properties of want whose live value does
+// not match. A property the server does not report counts as null.
+func differing(want, live map[string]any) []string {
+	var out []string
+	for k, w := range want {
+		if !subset(w, live[k]) {
+			out = append(out, k)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// subset reports whether live matches want. Strings, booleans, numbers,
+// nulls and arrays must be equal. An object matches when every key it sets
+// matches the live object's: keys it leaves out are not managed. A key the
+// live object lacks counts as null.
+func subset(want, live any) bool {
+	wm, ok := want.(map[string]any)
+	if !ok {
+		return equal(want, live)
+	}
+	lm, ok := live.(map[string]any)
+	if !ok {
+		return false
+	}
+	for k, wv := range wm {
+		if !subset(wv, lm[k]) {
+			return false
+		}
+	}
+	return true
+}
+
+// merge returns the value to send for one property: the desired value, or
+// for an object the live object with the desired keys merged onto it, so
+// that keys the spec leaves out keep their values. An object whose @type
+// differs from the live one's is another variant and replaces it whole.
+func merge(want, live any) any {
+	wm, ok := want.(map[string]any)
+	lm, isMap := live.(map[string]any)
+	if !ok || !isMap {
+		return want
+	}
+	if t, ok := wm[variantKey]; ok && !reflect.DeepEqual(t, lm[variantKey]) {
+		return want
+	}
+	out := maps.Clone(lm)
+	for k, wv := range wm {
+		out[k] = merge(wv, lm[k])
+	}
+	return out
+}
+
+// equal reports whether two decoded JSON values are the same. Numbers are
+// compared by value: integers exactly, so two that a float64 would round
+// together differ, and other numbers as float64, so 100 and 1e2 match.
+func equal(a, b any) bool {
+	switch x := a.(type) {
+	case json.Number:
+		y, ok := b.(json.Number)
+		return ok && sameNumber(string(x), string(y))
+	case []any:
+		y, ok := b.([]any)
+		return ok && slices.EqualFunc(x, y, equal)
+	case map[string]any:
+		y, ok := b.(map[string]any)
+		return ok && maps.EqualFunc(x, y, equal)
+	default:
+		return reflect.DeepEqual(a, b)
+	}
+}
+
+// sameNumber reports whether two JSON number spellings have the same value,
+// exactly: 9007199254740993e0 and 9007199254740992 differ, though no float64
+// can tell them apart.
+func sameNumber(a, b string) bool {
+	if a == b {
+		return true
+	}
+	x, okA := exactNumber(a)
+	y, okB := exactNumber(b)
+	return okA && okB && x.Cmp(y) == 0
+}
+
+// exactNumber parses a JSON number without rounding. It refuses an exponent
+// of more than three digits, which no number Kubernetes or the server sends
+// needs, so that no value can make it build a huge power of ten.
+func exactNumber(s string) (*big.Rat, bool) {
+	if i := strings.IndexAny(s, "eE"); i >= 0 && len(strings.TrimLeft(s[i+1:], "+-")) > 3 {
+		return nil, false
+	}
+	return new(big.Rat).SetString(s)
+}

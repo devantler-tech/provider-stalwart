@@ -1,0 +1,12 @@
+# revive configuration (MegaLinter's GO_REVIVE finds it by this name).
+#
+# revive's default rules, except package-comments. MegaLinter can run revive
+# only on a list of files, and in that mode revive judges each file apart from
+# its package, so it asks every file but one in a package for a package comment
+# (reproduced with revive 1.16 and 1.17). golangci-lint checks package comments
+# per package instead: staticcheck ST1000 is enabled in .golangci.yml.
+enableDefaultRules = true
+confidence = 0.8
+
+[rule.package-comments]
+  Disabled = true

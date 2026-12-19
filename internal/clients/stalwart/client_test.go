@@ -1,0 +1,299 @@
+// SPDX-FileCopyrightText: 2026 The devantler-tech Authors and The Crossplane Authors
+//
+// SPDX-License-Identifier: Apache-2.0
+
+package stalwart_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/devantler-tech/provider-stalwart/internal/clients/stalwart"
+	"github.com/devantler-tech/provider-stalwart/internal/clients/stalwart/stalwarttest"
+)
+
+const (
+	// cors is the property of Http that the tests change.
+	cors = "usePermissiveCors"
+	// responses is the key of the method responses in an answer.
+	responses = "methodResponses"
+)
+
+func client(t *testing.T, url, key string) *stalwart.Client {
+	t.Helper()
+	c, err := stalwart.New(stalwart.Settings{ServerURL: url, AllowHTTP: true}, key)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return c
+}
+
+func TestCheckSettings(t *testing.T) {
+	for _, tc := range []struct {
+		url       string
+		allowHTTP bool
+		ok        bool
+	}{
+		{url: "https://mail.example.com/", ok: true},
+		{url: "https://mail.example.com", allowHTTP: true, ok: true},
+		{url: "http://stalwart.mail.svc:8080", allowHTTP: true, ok: true},
+		{url: "http://stalwart.mail.svc:8080"},
+		{url: ""},
+		{url: "stalwart:8080", allowHTTP: true},
+		{url: "ftp://stalwart", allowHTTP: true},
+		{url: "https://user:pass@mail.example.com"},
+		{url: "https://mail.example.com?next=other"},
+		{url: "https://mail.example.com#fragment"},
+		// Empty delimiters leave RawQuery and Fragment empty, but would put
+		// /jmap in the query or fragment instead of the path.
+		{url: "https://mail.example.com?"},
+		{url: "https://mail.example.com#"},
+		{url: "https://mail.example.com/?"},
+		{url: "https://mail.example.com#/"},
+	} {
+		err := stalwart.CheckSettings(stalwart.Settings{ServerURL: tc.url, AllowHTTP: tc.allowHTTP})
+		if (err == nil) != tc.ok {
+			t.Errorf("CheckSettings(%q, allow http %t) = %v, want ok %t", tc.url, tc.allowHTTP, err, tc.ok)
+		}
+	}
+}
+
+func TestNewRefusesAnEmptyKey(t *testing.T) {
+	if _, err := stalwart.New(stalwart.Settings{ServerURL: "https://mail.example.com"}, " \n"); err == nil {
+		t.Fatal("New accepted an empty API key")
+	}
+}
+
+func TestGetAndUpdateSingleton(t *testing.T) {
+	s := stalwarttest.New()
+	defer s.Close()
+	c := client(t, s.URL, stalwarttest.Key)
+	ctx := context.Background()
+
+	got, err := c.GetSingleton(ctx, "Http")
+	if err != nil {
+		t.Fatalf("GetSingleton: %v", err)
+	}
+	if _, ok := got["id"]; ok {
+		t.Error("GetSingleton kept the id")
+	}
+	if string(got[cors]) != "false" {
+		t.Errorf("usePermissiveCors = %s, want false", got[cors])
+	}
+
+	if err := c.UpdateSingleton(ctx, "Http", map[string]any{cors: true}); err != nil {
+		t.Fatalf("UpdateSingleton: %v", err)
+	}
+	if s.Singletons["Http"][cors] != true {
+		t.Error("UpdateSingleton did not change the property")
+	}
+	if err := c.ReloadSettings(ctx); err != nil || s.Reloads != 1 {
+		t.Fatalf("ReloadSettings: %v, reloads %d", err, s.Reloads)
+	}
+}
+
+func TestErrorsNeverQuoteTheServer(t *testing.T) {
+	s := stalwarttest.New()
+	defer s.Close()
+	s.Refuse = []string{cors}
+	ctx := context.Background()
+
+	err := client(t, s.URL, stalwarttest.Key).UpdateSingleton(ctx, "Http", map[string]any{cors: true})
+	var se *stalwart.SetError
+	if !errors.As(err, &se) || se.Type != "validationFailed" || len(se.Properties) != 1 {
+		t.Fatalf("UpdateSingleton error = %v, want a validationFailed SetError", err)
+	}
+	if strings.Contains(err.Error(), "secret") {
+		t.Errorf("the error quotes the server's description: %v", err)
+	}
+
+	_, err = client(t, s.URL, stalwarttest.Key).GetSingleton(ctx, "Missing")
+	var me *stalwart.MethodError
+	if !errors.As(err, &me) || me.Type != "unknownMethod" || strings.Contains(err.Error(), "Missing") {
+		t.Fatalf("GetSingleton error = %v, want an unknownMethod MethodError without the description", err)
+	}
+
+	_, err = client(t, s.URL, "wrong-key").GetSingleton(ctx, "Http")
+	if err == nil || !strings.Contains(err.Error(), "401") || strings.Contains(err.Error(), "wrong-key") || strings.Contains(err.Error(), s.URL) {
+		t.Fatalf("GetSingleton with a wrong key = %v, want HTTP 401 without the key or URL", err)
+	}
+}
+
+func TestObjectTypesCannotNameAnotherMethod(t *testing.T) {
+	s := stalwarttest.New()
+	defer s.Close()
+	c := client(t, s.URL, stalwarttest.Key)
+	for _, object := range []string{"", "Http/set", "http", "Action/set\"", strings.Repeat("A", 65)} {
+		if _, err := c.GetSingleton(context.Background(), object); err == nil {
+			t.Errorf("GetSingleton(%q) succeeded", object)
+		}
+	}
+	if len(s.Calls) != 0 {
+		t.Errorf("refused object types still reached the server: %v", s.Calls)
+	}
+}
+
+func TestRedirectsAreRefused(t *testing.T) {
+	var hit bool
+	target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hit = true }))
+	defer target.Close()
+	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+"/jmap", http.StatusTemporaryRedirect)
+	}))
+	defer redirect.Close()
+	if _, err := client(t, redirect.URL, stalwarttest.Key).GetSingleton(context.Background(), "Http"); err == nil || hit {
+		t.Fatalf("followed a redirect: err %v, hit %v", err, hit)
+	}
+}
+
+func TestAnswersToOtherCallsAreRefused(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{responses: []any{
+			// A valid answer in every way but its method.
+			[]any{"x:Other/get", map[string]any{"list": []any{map[string]any{"id": "singleton"}}}, "c"},
+		}})
+	}))
+	defer srv.Close()
+	if _, err := client(t, srv.URL, stalwarttest.Key).GetSingleton(context.Background(), "Http"); err == nil {
+		t.Fatal("accepted an answer to another method")
+	}
+}
+
+func TestNewRefusesHTTPUnlessAllowed(t *testing.T) {
+	s := stalwarttest.New()
+	defer s.Close()
+	if _, err := stalwart.New(stalwart.Settings{ServerURL: s.URL}, stalwarttest.Key); err == nil {
+		t.Fatal("New accepted an http server URL without AllowHTTP")
+	}
+	if len(s.Calls) != 0 {
+		t.Errorf("a refused client reached the server: %v", s.Calls)
+	}
+}
+
+// TestTheHTTPClientIgnoresProxies: a proxy named by HTTP_PROXY would receive
+// the API key of every plain-http request, so the client uses none.
+func TestTheHTTPClientIgnoresProxies(t *testing.T) {
+	tr, ok := stalwart.NewHTTPClient().Transport.(*http.Transport)
+	if !ok {
+		t.Fatal("the client has no *http.Transport, so the default one reads the proxy environment")
+	}
+	if tr.Proxy != nil {
+		t.Error("the client's transport uses a proxy")
+	}
+}
+
+// TestAnUndescribedRefusalIsNotASetError: the controller takes a SetError as
+// proof that the server stored nothing, so a refusal without a readable type
+// must not become one.
+func TestAnUndescribedRefusalIsNotASetError(t *testing.T) {
+	for name, refusal := range map[string]any{
+		"no type":  map[string]any{"description": "x"},
+		"not JSON": "not an object",
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]any{responses: []any{
+				[]any{"x:Http/set", map[string]any{"notUpdated": map[string]any{"singleton": refusal}}, "c"},
+			}})
+		}))
+		err := client(t, srv.URL, stalwarttest.Key).UpdateSingleton(context.Background(), "Http", map[string]any{cors: true})
+		srv.Close()
+		var set *stalwart.SetError
+		if err == nil || errors.As(err, &set) {
+			t.Errorf("%s: UpdateSingleton error = %v, want a plain error", name, err)
+		}
+	}
+}
+
+// TestAnHTTPErrorTheServerFinishedIsAnAnswer: the controller reloads at once
+// after an AnswerError, so a status the server itself sent is one, while a
+// gateway's 502, 503 or 504, after which the call may still run, is not.
+func TestAnHTTPErrorTheServerFinishedIsAnAnswer(t *testing.T) {
+	for status, want := range map[int]bool{
+		http.StatusInternalServerError: true,
+		http.StatusUnauthorized:        true,
+		http.StatusBadGateway:          false,
+		http.StatusServiceUnavailable:  false,
+		http.StatusGatewayTimeout:      false,
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "x", status)
+		}))
+		err := client(t, srv.URL, stalwarttest.Key).UpdateSingleton(context.Background(), "Http", map[string]any{cors: true})
+		srv.Close()
+		var answer *stalwart.AnswerError
+		if err == nil || errors.As(err, &answer) != want {
+			t.Errorf("HTTP %d: UpdateSingleton error = %v, want an AnswerError: %t", status, err, want)
+		}
+	}
+}
+
+// TestAnAnswerThatBothConfirmsAndRefusesIsNotARefusal: a SetError lets the
+// controller drop the reload, so an answer that also confirms the update,
+// which may have stored it, must not become one.
+func TestAnAnswerThatBothConfirmsAndRefusesIsNotARefusal(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{responses: []any{
+			[]any{"x:Http/set", map[string]any{
+				"updated":    map[string]any{"singleton": nil},
+				"notUpdated": map[string]any{"singleton": map[string]any{"type": "invalidProperties"}},
+			}, "c"},
+		}})
+	}))
+	defer srv.Close()
+	err := client(t, srv.URL, stalwarttest.Key).UpdateSingleton(context.Background(), "Http", map[string]any{cors: true})
+	var answer *stalwart.AnswerError
+	if !errors.As(err, &answer) {
+		t.Errorf("UpdateSingleton error = %v, want an AnswerError", err)
+	}
+}
+
+// TestAnUpdateIsConfirmedOnlyByNullOrAnObject: a /set answers null, or the
+// properties the server changed, for an updated object. Anything else is no
+// confirmation.
+func TestAnUpdateIsConfirmedOnlyByNullOrAnObject(t *testing.T) {
+	for name, tc := range map[string]struct {
+		ack  any
+		want bool
+	}{
+		"null":      {nil, true},
+		"an object": {map[string]any{"usePermissiveCors": true}, true},
+		"false":     {false, false},
+		"a string":  {"ok", false},
+		"an array":  {[]any{}, false},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]any{responses: []any{
+				[]any{"x:Http/set", map[string]any{"updated": map[string]any{stalwart.SingletonID: tc.ack}}, "c"},
+			}})
+		}))
+		err := client(t, srv.URL, stalwarttest.Key).UpdateSingleton(context.Background(), "Http", map[string]any{cors: true})
+		srv.Close()
+		var answer *stalwart.AnswerError
+		if tc.want && err != nil || !tc.want && !errors.As(err, &answer) {
+			t.Errorf("%s: UpdateSingleton error = %v, confirmed should be %t", name, err, tc.want)
+		}
+	}
+}
+
+// TestAReloadWithoutAnActionIDIsNotConfirmed: the controller clears the
+// reload mark on success, so a created entry that names no action is not one.
+func TestAReloadWithoutAnActionIDIsNotConfirmed(t *testing.T) {
+	for name, created := range map[string]any{"null": nil, "no id": map[string]any{}} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]any{responses: []any{
+				[]any{"x:Action/set", map[string]any{"created": map[string]any{"reload": created}}, "c"},
+			}})
+		}))
+		err := client(t, srv.URL, stalwarttest.Key).ReloadSettings(context.Background())
+		srv.Close()
+		var answer *stalwart.AnswerError
+		if !errors.As(err, &answer) {
+			t.Errorf("%s: ReloadSettings error = %v, want an AnswerError", name, err)
+		}
+	}
+}
