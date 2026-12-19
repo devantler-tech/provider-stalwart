@@ -189,9 +189,9 @@ func (e *external) Disconnect(context.Context) error { return nil }
 // has just changed, unless they disagree on its @type, which replaces the
 // value whole, and reloads never overlap: Stalwart builds a reload from
 // the settings it reads when the reload starts, so a slow reload could
-// otherwise install an older snapshot after a newer one. A reload the client
-// abandons after its timeout may still run on the server; the README says to
-// reload by hand after a reported reload failure.
+// otherwise install an older snapshot after a newer one. A reload the provider
+// abandons, after its timeout or when its pod stops, may still run on the
+// server; the README says to reload by hand after either.
 var writes sync.Mutex
 
 // set sends the properties that differ, then reloads the server's settings,

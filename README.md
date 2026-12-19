@@ -34,7 +34,9 @@ The provider is ready when the second command shows `INSTALLED` and `HEALTHY` as
 The provider sends its API keys to one server only: the one its required `--server-url` argument
 names, such as `https://mail.example.com`, which the example sets through a
 `DeploymentRuntimeConfig`. No `ProviderConfig`, managed resource or environment variable can change
-it, so whoever can write those cannot send a key elsewhere. The provider follows no redirects.
+it, so whoever can write those cannot send a key elsewhere. Whoever can write the provider's
+`DeploymentRuntimeConfig` or `Provider` can, so let only cluster admins write them. The provider
+follows no redirects.
 
 The URL must use `https`, because the API key travels in every request. To reach the server inside
 the cluster over plain `http` instead, such as `http://stalwart.mail.svc:8080`, also pass
@@ -132,11 +134,14 @@ reload never serves the change you reverted. When the server refuses the change,
 be read or compared, the owed reload is sent at once, so neither can hold it up; that reload
 activates what the server stores, a change you have reverted included. A refused change stores
 nothing, so it does not make the provider reload. The provider writes and reloads one `Setting` at
-a time, so two of its reloads overlap only when one times out: the client gives up after 30
-seconds, but the server may still be running that reload. Stalwart does not order reloads (each
-reads the stored settings, then activates what it built), so if that reload finishes after the
-provider's next one, its older settings stay active with no mark left. When a `Setting` reports
-that the server's settings cannot be reloaded, reload them yourself once the server has settled.
+a time, so two of its reloads overlap only when it abandons one the server may still be running:
+the client gives up after 30 seconds, and a provider pod that stops, in a rollout, a restart or an
+eviction, drops the reload it was waiting for. Stalwart does not order reloads (each reads the
+stored settings, then activates what it built), so if that reload finishes after the provider's
+next one, its older settings stay active with no mark left, and no lease or lock in the provider
+can stop it. When a `Setting` reports that the server's settings cannot be reloaded, or the
+provider pod has stopped while it may have been writing, reload them yourself once the server has
+settled.
 
 A reload activates every setting the server stores, whoever sends it. While a `Setting` still owes
 a reload, a reload for another `Setting`, or one from the web administration, therefore also

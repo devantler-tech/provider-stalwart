@@ -47,8 +47,10 @@ field). A `ClusterProviderConfig` names the Secret's namespace and lists, in the
 source is `Secret`.
 
 The server URL is the required `--server-url` flag. It reads no environment variable, and no
-Kubernetes object can set it, so whoever can write a provider config or a managed resource cannot
-send the key to another host. `CheckSettings` refuses a URL that is not absolute `https`, or
+provider config or managed resource can set it, so whoever can write those cannot send the key to
+another host. The flag is a container argument, so whoever can write the provider's
+`DeploymentRuntimeConfig` or `Provider` controls where the keys go; the README says to let only
+cluster admins write them. `CheckSettings` refuses a URL that is not absolute `https`, or
 `http` with the `--allow-http` flag (only for a network path encrypted below HTTP, such as a
 cluster network that encrypts pod traffic), or that has user information, a query or a fragment.
 The HTTP client refuses redirects and has a 30-second timeout; the client never retries, because
@@ -155,11 +157,12 @@ defaults to off, so no informer brings other Secrets into its memory.
   write back a stale value, as long as they agree on its `@type` (another `@type` replaces the whole
   value, the other `Setting`'s keys included; the README says so), and two reloads cannot overlap:
   Stalwart builds a reload from the settings it reads when the reload starts, so a slow reload could
-  install an older snapshot after a newer one. The one gap is a reload the client abandons after its
-  30-second timeout while the server still runs it; Stalwart does not order reloads, so the README
-  says to reload by hand after a reported reload failure. The mutex is per process: leader
-  election, on by default with the lease released on stop, keeps one provider pod active, even
-  during a rollout. It does not cover other writers, such as the web administration.
+  install an older snapshot after a newer one. The one gap is a reload the provider abandons while
+  the server still runs it, after the 30-second client timeout or when its pod stops (a rollout, a
+  restart, an eviction); Stalwart does not order reloads and the lease cannot fence a request the
+  server already accepted, so the README says to reload by hand after either. The mutex is per
+  process: leader election, on by default with the lease released on stop, keeps one provider pod
+  active, even during a rollout. It does not cover other writers, such as the web administration.
   `TestConcurrentSettingsKeepEachOthersKeys` and `TestSettingsOfDifferentObjectsNeverOverlap` guard
   it; both fail without the lock.
 - **The annotation says a singleton is managed.** A `Setting` is never created, so with `[Observe]`

@@ -153,6 +153,11 @@ dev-clean: $(KIND) $(KUBECTL)
 # exits at once, so local-deploy then waits until the provider's pod is
 # Ready, gives a crash time to show, and requires the pod still Ready with no
 # restart.
+#
+# A second run on the same kind cluster loads the new image under the same tag
+# and applies the same package and DeploymentRuntimeConfig, which leaves the
+# old pod running the old image. So local-deploy deletes the provider's pods
+# and checks the one the Deployment starts from the image just loaded.
 LOCAL_DRC_FILE := cluster/local/runtimeconfig.yaml
 PROVIDER_POD := -n crossplane-system pod -l pkg.crossplane.io/provider=$(PROJECT_NAME)
 
@@ -161,6 +166,10 @@ local-deploy: build controlplane.up $(YQ)
 	@$(INFO) running locally built provider
 	@$(KUBECTL) wait provider.pkg $(PROJECT_NAME) --for condition=Healthy --timeout 5m
 	@$(KUBECTL) -n crossplane-system wait --for=condition=Available deployment --all --timeout=5m
+	@$(KUBECTL) delete $(PROVIDER_POD) --wait=true >/dev/null
+	@for i in $$(seq 60); do \
+		[ -n "$$($(KUBECTL) get $(PROVIDER_POD) -o name)" ] && exit 0; sleep 5; \
+	done; $(ERR) no provider pod started after the old one was deleted; false
 	@$(KUBECTL) wait $(PROVIDER_POD) --for=condition=Ready --timeout=5m
 	@sleep 30
 	@$(KUBECTL) wait $(PROVIDER_POD) --for=condition=Ready --timeout=10s
@@ -204,6 +213,16 @@ help-special: crossplane.help
 .PHONY: crossplane.help help-special
 
 -include build/makelib/local.xpkg.mk
+
+# local.xpkg.sync does not stop when a package fails to extract, and every
+# local build has the same cache name, so it would copy the cache a previous
+# run left as if it were this build's. Start it from an empty cache, so a
+# failed extract leaves nothing to deploy and the deploy fails.
+local.xpkg.sync: local.xpkg.cache.clean
+local.xpkg.cache.clean:
+	@test -n "$(XPKG_OUTPUT_DIR)" || { $(ERR) XPKG_OUTPUT_DIR is empty; false; }
+	@rm -rf "$(XPKG_OUTPUT_DIR)/cache"
+.PHONY: local.xpkg.cache.clean
 -include build/makelib/controlplane.mk
 
 # CI runs these before every build, as provider-upjet-unifi does.
