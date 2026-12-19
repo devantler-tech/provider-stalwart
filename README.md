@@ -187,7 +187,8 @@ you change another one: its `Synced` condition is `True` with an `observedGenera
 new `metadata.generation`, `status.atProvider.differs` is empty and no reload is pending. An
 Observe-only `Setting` reports `Synced` without writing the old value back. If the spec already
 holds the old value, nothing changes its generation and the status may predate another writer's
-change: wait for a full poll interval, or check the value in Stalwart itself, before you go on.
+change. The status cannot show that it is fresh, and waiting proves nothing while the provider is
+stopped or failing, so check the value in Stalwart itself before you go on.
 `status.atProvider.differs` lists the names of the properties that differ, never their values.
 
 Several `Setting`s may manage different properties of one object, or different keys of one
@@ -228,8 +229,8 @@ server, the provider config or the key is gone. To restore a default, set it exp
 that change before you take its write access away or delete it: its `Synced` condition is `True`
 with an `observedGeneration` equal to the new `metadata.generation`, `status.atProvider.differs`
 is empty and no reload is pending. An older status can still say up to date, and then the
-provider may never write the default; when the spec already held the default, wait for a full
-poll interval or check the value in Stalwart itself, as for a withdrawal.
+provider may never write the default; when the spec already held the default, check the value in
+Stalwart itself, as for a withdrawal.
 
 The provider forgets a reload it still owes when its `Setting` is deleted. Before you delete a
 `Setting`, take its write access away as described above: make it Observe-only, wait until the

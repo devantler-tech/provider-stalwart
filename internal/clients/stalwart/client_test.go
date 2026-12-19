@@ -17,8 +17,12 @@ import (
 	"github.com/devantler-tech/provider-stalwart/internal/clients/stalwart/stalwarttest"
 )
 
-// cors is the property of Http that the tests change.
-const cors = "usePermissiveCors"
+const (
+	// cors is the property of Http that the tests change.
+	cors = "usePermissiveCors"
+	// responses is the key of the method responses in an answer.
+	responses = "methodResponses"
+)
 
 func client(t *testing.T, url, key string) *stalwart.Client {
 	t.Helper()
@@ -149,7 +153,7 @@ func TestRedirectsAreRefused(t *testing.T) {
 
 func TestAnswersToOtherCallsAreRefused(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{"methodResponses": []any{
+		_ = json.NewEncoder(w).Encode(map[string]any{responses: []any{
 			// A valid answer in every way but its method.
 			[]any{"x:Other/get", map[string]any{"list": []any{map[string]any{"id": "singleton"}}}, "c"},
 		}})
@@ -192,7 +196,7 @@ func TestAnUndescribedRefusalIsNotASetError(t *testing.T) {
 		"not JSON": "not an object",
 	} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			_ = json.NewEncoder(w).Encode(map[string]any{"methodResponses": []any{
+			_ = json.NewEncoder(w).Encode(map[string]any{responses: []any{
 				[]any{"x:Http/set", map[string]any{"notUpdated": map[string]any{"singleton": refusal}}, "c"},
 			}})
 		}))
@@ -233,7 +237,7 @@ func TestAnHTTPErrorTheServerFinishedIsAnAnswer(t *testing.T) {
 // which may have stored it, must not become one.
 func TestAnAnswerThatBothConfirmsAndRefusesIsNotARefusal(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{"methodResponses": []any{
+		_ = json.NewEncoder(w).Encode(map[string]any{responses: []any{
 			[]any{"x:Http/set", map[string]any{
 				"updated":    map[string]any{"singleton": nil},
 				"notUpdated": map[string]any{"singleton": map[string]any{"type": "invalidProperties"}},
@@ -248,12 +252,40 @@ func TestAnAnswerThatBothConfirmsAndRefusesIsNotARefusal(t *testing.T) {
 	}
 }
 
+// TestAnUpdateIsConfirmedOnlyByNullOrAnObject: a /set answers null, or the
+// properties the server changed, for an updated object. Anything else is no
+// confirmation.
+func TestAnUpdateIsConfirmedOnlyByNullOrAnObject(t *testing.T) {
+	for name, tc := range map[string]struct {
+		ack  any
+		want bool
+	}{
+		"null":      {nil, true},
+		"an object": {map[string]any{"usePermissiveCors": true}, true},
+		"false":     {false, false},
+		"a string":  {"ok", false},
+		"an array":  {[]any{}, false},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]any{responses: []any{
+				[]any{"x:Http/set", map[string]any{"updated": map[string]any{stalwart.SingletonID: tc.ack}}, "c"},
+			}})
+		}))
+		err := client(t, srv.URL, stalwarttest.Key).UpdateSingleton(context.Background(), "Http", map[string]any{cors: true})
+		srv.Close()
+		var answer *stalwart.AnswerError
+		if tc.want && err != nil || !tc.want && !errors.As(err, &answer) {
+			t.Errorf("%s: UpdateSingleton error = %v, confirmed should be %t", name, err, tc.want)
+		}
+	}
+}
+
 // TestAReloadWithoutAnActionIDIsNotConfirmed: the controller clears the
 // reload mark on success, so a created entry that names no action is not one.
 func TestAReloadWithoutAnActionIDIsNotConfirmed(t *testing.T) {
 	for name, created := range map[string]any{"null": nil, "no id": map[string]any{}} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			_ = json.NewEncoder(w).Encode(map[string]any{"methodResponses": []any{
+			_ = json.NewEncoder(w).Encode(map[string]any{responses: []any{
 				[]any{"x:Action/set", map[string]any{"created": map[string]any{"reload": created}}, "c"},
 			}})
 		}))

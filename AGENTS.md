@@ -137,9 +137,10 @@ defaults to off, so no informer brings other Secrets into its memory.
   - While it is set, `Observe` reports the `Setting` out of date (or missing, without an external
     name). When the management policies allow a method that sends the reload, it reads nothing:
     the reconcile has one deadline, and a slow read would leave `set` no time for the reload
-    (`TestAnOwedReloadThatCanBeSentSkipsTheRead`). For the same reason `write` cuts its own read
-    short by `reloadReserve` while a reload is owed
-    (`TestAReadThatStallsLeavesTimeForAnOwedReload`). Otherwise, as for an Observe-only `Setting`,
+    (`TestAnOwedReloadThatCanBeSentSkipsTheRead`). For the same reason `write` cuts its own read,
+    and the status save before a new write, short by `reloadReserve` while a reload is owed
+    (`TestAReadThatStallsLeavesTimeForAnOwedReload`,
+    `TestASaveThatStallsLeavesTimeForAnOwedReload`). Otherwise, as for an Observe-only `Setting`,
     it still reads, lists the differing properties and reports a read error. For a `Setting` with an
     external name that method is `Update`: the managed reconciler calls `Create` only for a missing
     resource. For one without, it calls `Create` when allowed and otherwise goes on to `Update`, so
@@ -164,10 +165,12 @@ defaults to off, so no informer brings other Secrets into its memory.
     update; after any other failed update the server may have stored it, so the mark stays. A
     `MethodError` is never a refusal: Stalwart writes the object before it clears its caches
     (`crates/jmap/src/registry/set.rs`), and a failure there is a method error. A complete answer
-    the client cannot use (undecodable, another call's, a refusal with no type, unconfirmed or both
-    confirmed and refused, oversized, or a non-200 status with its body read) is an `AnswerError`
-    (`TestAnAnswerThatBothConfirmsAndRefusesIsNotARefusal`); a body cut off on
-    the way and a gateway's 502, 503 or 504 are not. After a `MethodError` or an `AnswerError`
+    the client cannot use (undecodable, another call's, a refusal with no type, unconfirmed, both
+    confirmed and refused, confirmed by anything but null or an object, oversized, or a non-200
+    status with its body read) is an `AnswerError`
+    (`TestAnAnswerThatBothConfirmsAndRefusesIsNotARefusal`,
+    `TestAnUpdateIsConfirmedOnlyByNullOrAnObject`); a body cut off on the way and a gateway's 502,
+    503 or 504 are not. After a `MethodError` or an `AnswerError`
     the server finished the call, so `failedUpdate` sends the owed reload at once; after a request
     that failed on the way it waits for the next reconcile, as the write may still land.
     `TestOnlyAnErrorThatStoredNothingIsARefusal`, `TestAMethodErrorAfterAStoredWriteStillReloads`,

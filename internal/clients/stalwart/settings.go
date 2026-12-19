@@ -5,6 +5,7 @@
 package stalwart
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -54,6 +55,13 @@ func (c *Client) GetSingleton(ctx context.Context, object string) (map[string]js
 	return o, nil
 }
 
+// acknowledges reports whether ack is what a /set answers for an updated
+// object: null, or an object of the properties the server changed.
+func acknowledges(ack json.RawMessage) bool {
+	ack = bytes.TrimSpace(ack)
+	return string(ack) == "null" || bytes.HasPrefix(ack, []byte("{"))
+}
+
 // UpdateSingleton sets the given properties of the singleton object of type
 // object. Each value replaces the property's whole value.
 func (c *Client) UpdateSingleton(ctx context.Context, object string, properties map[string]any) error {
@@ -72,15 +80,16 @@ func (c *Client) UpdateSingleton(ctx context.Context, object string, properties 
 		return err
 	}
 	e, refused := out.NotUpdated[SingletonID]
-	_, updated := out.Updated[SingletonID]
+	ack, updated := out.Updated[SingletonID]
 	switch {
 	case refused && !updated:
 		return setError(e)
-	case updated && !refused:
+	case updated && !refused && acknowledges(ack):
 		return nil
 	}
-	// An answer that neither confirms nor refuses the update, or does both,
-	// says nothing, and may follow a stored one.
+	// An answer that neither confirms nor refuses the update, does both, or
+	// confirms it with something else than null or an object, says nothing,
+	// and may follow a stored one.
 	reason := fmt.Sprintf("the Stalwart management API did not confirm the update of %s", object)
 	return &AnswerError{Reason: reason}
 }

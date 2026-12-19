@@ -255,7 +255,7 @@ func (e *external) write(ctx context.Context, cr *v1alpha1.Setting) error {
 		}
 		owed := cr.Status.AtProvider.ReloadPending
 		cr.Status.AtProvider.ReloadPending = true
-		if err := e.save(ctx, cr); err != nil {
+		if err := e.saveLeavingTime(ctx, cr, owed); err != nil {
 			// Nothing new is written, but a reload an earlier write owes
 			// is still sent.
 			cr.Status.AtProvider.ReloadPending = owed
@@ -278,14 +278,26 @@ func (e *external) write(ctx context.Context, cr *v1alpha1.Setting) error {
 // the server does not answer leaves time to send the reload.
 var reloadReserve = 15 * time.Second
 
-// readLeavingTime is read, cut short by reloadReserve while a reload is owed.
-func (e *external) readLeavingTime(ctx context.Context, cr *v1alpha1.Setting) (want, live map[string]any, err error) {
-	if d, ok := ctx.Deadline(); ok && cr.Status.AtProvider.ReloadPending {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithDeadline(ctx, d.Add(-reloadReserve))
-		defer cancel()
+// leavingTime returns ctx, cut short by reloadReserve while a reload is owed.
+func leavingTime(ctx context.Context, owed bool) (context.Context, context.CancelFunc) {
+	if d, ok := ctx.Deadline(); ok && owed {
+		return context.WithDeadline(ctx, d.Add(-reloadReserve))
 	}
+	return ctx, func() {}
+}
+
+// readLeavingTime is read, cut short while a reload is owed.
+func (e *external) readLeavingTime(ctx context.Context, cr *v1alpha1.Setting) (want, live map[string]any, err error) {
+	ctx, cancel := leavingTime(ctx, cr.Status.AtProvider.ReloadPending)
+	defer cancel()
 	return e.read(ctx, cr)
+}
+
+// saveLeavingTime saves the status, cut short while a reload is owed.
+func (e *external) saveLeavingTime(ctx context.Context, cr *v1alpha1.Setting, owed bool) error {
+	ctx, cancel := leavingTime(ctx, owed)
+	defer cancel()
+	return e.save(ctx, cr)
 }
 
 // mayWrite reports whether the managed reconciler will call a method that

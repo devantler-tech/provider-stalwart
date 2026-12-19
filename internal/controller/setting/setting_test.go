@@ -734,3 +734,26 @@ func TestAReadThatStallsLeavesTimeForAnOwedReload(t *testing.T) {
 		t.Errorf("reloads %d, pending %t; want 1, false: the read used the whole deadline", srv.Reloads, cr.Status.AtProvider.ReloadPending)
 	}
 }
+
+// TestASaveThatStallsLeavesTimeForAnOwedReload: the save before a new write
+// is cut short like the read, so an earlier write's reload is still sent.
+func TestASaveThatStallsLeavesTimeForAnOwedReload(t *testing.T) {
+	old := reloadReserve
+	reloadReserve = 400 * time.Millisecond
+	defer func() { reloadReserve = old }()
+	srv, c := controllertest.Client(t)
+	cr := setting("Http", `{"usePermissiveCors": true}`, true)
+	cr.Status.AtProvider.ReloadPending = true
+	stall := func(ctx context.Context, _ *v1alpha1.Setting) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	if _, err := NewExternal(c, stall).Update(ctx, cr); err == nil {
+		t.Fatal("Update reported success after a save that stalled")
+	}
+	if slices.Contains(srv.Calls, "x:Http/set") || srv.Reloads != 1 {
+		t.Errorf("calls %v, reloads %d; want no write and the owed reload", srv.Calls, srv.Reloads)
+	}
+}
