@@ -127,10 +127,11 @@ defaults to off, so no informer brings other Secrets into its memory.
 - **A write is reloaded, however late.** `set` marks `status.atProvider.reloadPending` and saves
   the mark through the Kubernetes API before it sends an update, and sends nothing when that save
   fails, so the mark survives a crash at any point. Only a successful `ReloadSettings` clears it.
-  - While it is set, `Observe` still reads and lists the differing properties, but reports the
-    `Setting` out of date (or missing, without an external name). When the management policies allow
-    a method that sends the reload, a value it cannot read or compare does not stop it; otherwise,
-    as for an Observe-only `Setting`, it reports the error. For a `Setting` with an external name
+  - While it is set, `Observe` reports the `Setting` out of date (or missing, without an external
+    name). When the management policies allow a method that sends the reload, it reads nothing:
+    the reconcile has one deadline, and a slow read would leave `set` no time for the reload
+    (`TestAnOwedReloadThatCanBeSentSkipsTheRead`). Otherwise, as for an Observe-only `Setting`, it
+    still reads, lists the differing properties and reports a read error. For a `Setting` with an external name
     that method is `Update`: the managed reconciler calls `Create` only for a missing resource. For
     one without, it calls `Create` when allowed and otherwise goes on to `Update`, so either counts.
   - An Observe-only `Setting` never sends a reload it owes, by design: Observe stays read-only. The
@@ -181,8 +182,9 @@ defaults to off, so no informer brings other Secrets into its memory.
   abandons while the server still runs it, after the 30-second client timeout or when its pod stops
   (a rollout, a restart, an eviction); Stalwart does not order requests and the lease cannot fence
   one the server already accepted. An abandoned write can land after a later reload that cleared
-  the mark, so it stays stored but inactive until the next reconcile sees the drift, and for good
-  when the spec no longer sets that property, as nothing compares it then. The README
+  the mark, so it stays stored but inactive until the next reconcile sees drift in a managed
+  value, and for good when the late write changed only what the spec does not set (a removed
+  property, an unmanaged key), as nothing compares that. The README
   says to check and reload by hand after either. The lock is a
   one-slot channel, so a reconcile whose context ends while it waits gives up and sends nothing. It
   is per process: leader election, on by default with the lease released on stop, keeps one

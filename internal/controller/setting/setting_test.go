@@ -479,6 +479,7 @@ func TestACreateSavesTheMarkItClears(t *testing.T) {
 func TestAPendingReloadStillShowsDrift(t *testing.T) {
 	_, c := controllertest.Client(t)
 	cr := setting("Http", `{"usePermissiveCors": true}`, true)
+	cr.SetManagementPolicies(xpv2.ManagementPolicies{xpv2.ManagementActionObserve})
 	cr.Status.AtProvider.ReloadPending = true
 	obs, err := ext(c).Observe(context.Background(), cr)
 	if err != nil || obs.ResourceUpToDate || !reflect.DeepEqual(cr.Status.AtProvider.Differs, []string{cors}) || !cr.Status.AtProvider.ReloadPending {
@@ -684,5 +685,18 @@ func TestAMethodErrorAfterAStoredWriteStillReloads(t *testing.T) {
 		if srv.Reloads != 1 || cr.Status.AtProvider.ReloadPending {
 			t.Errorf("%s: reloads %d, pending %t; want 1, false: the stored change was left inactive", name, srv.Reloads, cr.Status.AtProvider.ReloadPending)
 		}
+	}
+}
+
+// TestAnOwedReloadThatCanBeSentSkipsTheRead: the reconcile has one deadline,
+// so while a reload is owed and set may send it, Observe calls the server not
+// at all and leaves the time to set.
+func TestAnOwedReloadThatCanBeSentSkipsTheRead(t *testing.T) {
+	srv, c := controllertest.Client(t)
+	cr := setting("Http", `{"usePermissiveCors": true}`, true)
+	cr.Status.AtProvider.ReloadPending = true
+	obs, err := ext(c).Observe(context.Background(), cr)
+	if err != nil || !obs.ResourceExists || obs.ResourceUpToDate || len(srv.Calls) != 0 {
+		t.Errorf("Observe = %+v, %v after calls %v; want out of date, with no call", obs, err, srv.Calls)
 	}
 }

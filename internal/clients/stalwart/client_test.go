@@ -246,3 +246,21 @@ func TestAnAnswerThatBothConfirmsAndRefusesIsNotARefusal(t *testing.T) {
 		t.Errorf("UpdateSingleton error = %v, want an AnswerError", err)
 	}
 }
+
+// TestAReloadWithoutAnActionIDIsNotConfirmed: the controller clears the
+// reload mark on success, so a created entry that names no action is not one.
+func TestAReloadWithoutAnActionIDIsNotConfirmed(t *testing.T) {
+	for name, created := range map[string]any{"null": nil, "no id": map[string]any{}} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]any{"methodResponses": []any{
+				[]any{"x:Action/set", map[string]any{"created": map[string]any{"reload": created}}, "c"},
+			}})
+		}))
+		err := client(t, srv.URL, stalwarttest.Key).ReloadSettings(context.Background())
+		srv.Close()
+		var answer *stalwart.AnswerError
+		if !errors.As(err, &answer) {
+			t.Errorf("%s: ReloadSettings error = %v, want an AnswerError", name, err)
+		}
+	}
+}

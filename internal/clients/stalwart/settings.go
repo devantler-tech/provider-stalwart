@@ -100,7 +100,11 @@ func (c *Client) ReloadSettings(ctx context.Context) error {
 	if e, ok := out.NotCreated[reloadID]; ok {
 		return setError(e)
 	}
-	if _, ok := out.Created[reloadID]; !ok {
+	// A created action has an id: an entry without one confirms nothing.
+	var created struct {
+		ID string `json:"id"`
+	}
+	if json.Unmarshal(out.Created[reloadID], &created) != nil || created.ID == "" {
 		return &AnswerError{Reason: "the Stalwart management API did not confirm the settings reload"}
 	}
 	return nil

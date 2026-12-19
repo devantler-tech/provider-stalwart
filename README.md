@@ -159,8 +159,9 @@ and no lease or lock in the provider can stop it. A write it abandons the same w
 a later reload: the provider keeps the mark and leaves the reload for a later reconcile, but if
 that reconcile finds the stored settings already matching the spec, it reloads and clears the mark
 before the write lands. The write then waits, stored but not active, until the provider sees the
-drift at a later reconcile and writes the spec again, which it does only while the spec still sets
-that property: a property removed from the spec is never compared again, so nothing repairs it.
+drift at a later reconcile and writes the spec again. That needs drift in a value the spec still
+sets: a property removed from the spec, or a key the spec never set that the late write put back,
+is not compared, so nothing repairs it.
 Any reload before that, such as one made in the web administration, activates it. When a
 `Setting` reports that the server's settings cannot
 be reloaded, that a request to the server failed, or the provider pod has stopped while it may have

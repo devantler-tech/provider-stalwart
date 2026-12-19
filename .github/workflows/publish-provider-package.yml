@@ -137,6 +137,9 @@ jobs:
         # in another job, could by then name a different package. The push
         # writes a multi-arch index (one xpkg per platform), and this is the
         # index's digest.
+        # Reading the tag back right after the push is safe: only this
+        # repository's workflows and the organization's owners can write the
+        # package, and this workflow runs one at a time per tag.
         run: |
           digest="$(docker buildx imagetools inspect "ghcr.io/devantler-tech/provider-stalwart:${VERSION}" --format '{{json .Manifest}}' | jq -r .digest)"
           if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then

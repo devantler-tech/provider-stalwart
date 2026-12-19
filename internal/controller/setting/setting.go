@@ -100,18 +100,23 @@ func (e *external) Observe(ctx context.Context, cr *v1alpha1.Setting) (managed.E
 	if err := reconciler.CheckExternalName(cr, p.Object, errExternalName); err != nil {
 		return managed.ExternalObservation{}, err
 	}
-	// While a reload is owed and the policies let set send it, a value that
-	// cannot be read or compared does not stop the observation: set then
-	// sends the reload at once. Without them, the error is reported.
+	// While a reload is owed and the policies let set send it, Observe reads
+	// nothing: the reconcile has one deadline, and a slow read here would
+	// leave set, which reads, writes what differs and reloads, no time for
+	// the reload. The status keeps the differences last observed.
 	pending := cr.Status.AtProvider.ReloadPending
+	if pending && mayWrite(cr) {
+		if meta.GetExternalName(cr) == "" {
+			return managed.ExternalObservation{}, nil
+		}
+		cr.SetConditions(xpv2.Available())
+		return managed.ExternalObservation{ResourceExists: true, Diff: diffPending}, nil
+	}
 	want, live, err := e.read(ctx, cr)
-	if err != nil && (!pending || !mayWrite(cr)) {
+	if err != nil {
 		return managed.ExternalObservation{}, err
 	}
-	var differs []string
-	if err == nil {
-		differs = differing(want, live)
-	}
+	differs := differing(want, live)
 	cr.Status.AtProvider = v1alpha1.SettingObservation{Differs: differs, ReloadPending: pending}
 	if meta.GetExternalName(cr) == "" {
 		return managed.ExternalObservation{}, nil
