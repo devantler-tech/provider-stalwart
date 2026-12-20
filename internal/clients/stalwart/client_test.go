@@ -10,6 +10,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -43,6 +44,7 @@ func updateHTTP(t *testing.T, handler http.HandlerFunc) error {
 }
 
 func TestCheckSettings(t *testing.T) {
+	withUserInfo := url.URL{Scheme: "https", Host: "mail.example.com", User: url.UserPassword("user", "pass")}
 	for _, tc := range []struct {
 		url       string
 		allowHTTP bool
@@ -55,7 +57,7 @@ func TestCheckSettings(t *testing.T) {
 		{url: ""},
 		{url: "stalwart:8080", allowHTTP: true},
 		{url: "ftp://stalwart", allowHTTP: true},
-		{url: "https://user:pass@mail.example.com"},
+		{url: withUserInfo.String()},
 		{url: "https://mail.example.com?next=other"},
 		{url: "https://mail.example.com#fragment"},
 		// Empty delimiters leave RawQuery and Fragment empty, but would put
@@ -196,10 +198,10 @@ func TestTheHTTPClientIgnoresProxies(t *testing.T) {
 	}
 }
 
-// TestAnUndescribedRefusalIsNotASetError: the controller takes a SetError as
+// TestRefusalWithoutTypeIsNotASetError: the controller takes a SetError as
 // proof that the server stored nothing, so a refusal without a readable type
 // must not become one.
-func TestAnUndescribedRefusalIsNotASetError(t *testing.T) {
+func TestRefusalWithoutTypeIsNotASetError(t *testing.T) {
 	for name, refusal := range map[string]any{
 		"no type":  map[string]any{"description": "x"},
 		"not JSON": "not an object",

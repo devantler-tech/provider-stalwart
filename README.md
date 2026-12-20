@@ -10,9 +10,9 @@ It is a native Crossplane *provider*, the plug-in that teaches Crossplane one ex
 talks to Stalwart's JMAP management API (`POST /jmap` with the `urn:stalwart:jmap` capability),
 which Stalwart 1.x uses for all of its configuration, with an API key from a Secret.
 
-| Kind      | Manages                                                                         |
-|-----------|---------------------------------------------------------------------------------|
-| `Setting` | the properties you choose of one singleton settings object, such as `Http`      |
+| Kind      | Manages                                                                    |
+|-----------|----------------------------------------------------------------------------|
+| `Setting` | the properties you choose of one singleton settings object, such as `Http` |
 
 It is namespaced, in the API group `stalwart.m.crossplane.io/v1alpha1`. Keyed objects, such as
 domains and accounts, are not managed yet.
