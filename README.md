@@ -298,8 +298,10 @@ all change:
    ```
 
    Wait until `WANT` is `0`, `SEEN` equals `GEN`, `PODS` is `<none>`, every revision but `$rev`
-   is `Inactive`, and the last command lists no pod. Crossplane deletes the Deployment of an
-   inactive revision, and the pods of every revision carry the label the last command selects:
+   is `Inactive`, and the last command lists no pod. Also check, with
+   `kubectl -n crossplane-system get deployments`, that no Deployment is left that is named after
+   another revision: until Crossplane has deleted it, it can still start a pod. Crossplane deletes
+   the Deployment of an inactive revision, and the pods of every revision carry the label the last command selects:
    Crossplane v2.0 to v2.5 do both. On a later release, check that its provider pods still carry
    `pkg.crossplane.io/provider` with the `Provider`'s name before you rely on that command.
    These checks see only pods. A provider started outside the cluster, with `make run` or by
@@ -346,7 +348,9 @@ all change:
    source must hold the new URL before the replicas return, whether you suspended it in step 1 or
    left it running: from an old source it restores the old URL, at once or when you resume it,
    and the provider sends the new keys to the old server. Check the URL in the live runtime config
-   right before you set the replicas.
+   right before you set the replicas. The provider reloads a server only after it writes to
+   it, so if the new server already stores the values your `Setting`s set, nothing activates
+   them: before the new server serves, check what it has active, or reload its settings yourself.
 
 ## Contribute
 
