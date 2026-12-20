@@ -301,10 +301,10 @@ all change:
    is `Inactive`, and the last command lists no pod. Also check, with
    `kubectl -n crossplane-system get deployments`, that no Deployment is left that is named after
    another revision: until Crossplane has deleted it, it can still start a pod. Crossplane deletes
-   the Deployment of an inactive revision, and the pods of every revision carry the label the last command selects:
-   Crossplane v2.0 to v2.5 do both. On a later release, check that its provider pods still carry
+   the Deployment of an inactive revision, and the pods of every revision carry the label the last
+   command selects: Crossplane v2.0 to v2.5 do both. On a later release, check that its provider pods still carry
    `pkg.crossplane.io/provider` with the `Provider`'s name before you rely on that command.
-   These checks see only pods. A provider started outside the cluster, with `make run` or by
+   These checks see only pods and Deployments. A provider started outside the cluster, with `make run` or by
    hand, keeps its old URL and reads the replaced Secrets too: stop every such process and wait
    for it to exit before you go on.
 
