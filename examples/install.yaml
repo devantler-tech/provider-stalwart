@@ -6,10 +6,10 @@
 # ProviderConfig or ClusterProviderConfig names the API key; see
 # examples/providerconfig/.
 #
-# The URL must use https. To reach the server inside the cluster over plain
-# http instead, such as http://stalwart.mail.svc:8080, also pass --allow-http,
-# but only where the cluster network encrypts the traffic between pods: the
-# key is sent unencrypted otherwise.
+# The URL must use HTTPS. For plain HTTP inside the cluster, use the service DNS
+# name stalwart.mail.svc on port 8080 and pass --allow-http. Use this only where
+# the cluster network encrypts traffic between pods, since HTTP sends the API key
+# in plaintext.
 apiVersion: pkg.crossplane.io/v1
 kind: Provider
 metadata:

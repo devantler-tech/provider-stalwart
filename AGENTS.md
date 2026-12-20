@@ -20,23 +20,23 @@ of its own; no Stalwart SDK exists in Go.
 
 ## Repository layout
 
-| Path                                     | Contents                                                                     |
-|------------------------------------------|------------------------------------------------------------------------------|
-| `apis/v1alpha1/*_types.go`               | the kind and the provider configs: fields, validation markers, CEL rules     |
-| `apis/v1alpha1/zz_generated.*.go`        | **generated** deepcopy and managed-resource methods                          |
-| `package/crds/**`                        | **generated** CRDs                                                           |
+| Path                                     | Contents                                                                                                                                  |
+|------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------|
+| `apis/v1alpha1/*_types.go`               | the kind and the provider configs: fields, validation markers, CEL rules                                                                  |
+| `apis/v1alpha1/zz_generated.*.go`        | **generated** deepcopy and managed-resource methods                                                                                       |
+| `package/crds/**`                        | **generated** CRDs                                                                                                                        |
 | `apis/validation_test.go`                | checks `examples/` and the CRD rules against the generated CRDs, offline; skips `examples/install.yaml`, outside the provider's API group |
-| `internal/clients/stalwart`              | the client: one JMAP call, singletons, reload, error sanitizing              |
-| `internal/clients/stalwart/stalwarttest` | an in-memory fake of the management API methods the provider uses, for tests |
-| `internal/controller/reconciler`         | what every controller shares: provider config → client, wiring             |
-| `internal/controller/setting`            | the `Setting` controller                                                     |
-| `internal/controller/controllertest`     | connects controller tests to the fake                                        |
-| `internal/controller/config`             | the `ProviderConfig` and `ClusterProviderConfig` usage controllers           |
-| `cmd/provider`                           | the provider binary                                                          |
-| `examples/**`                            | install, provider configs and a `Setting` (placeholders, no secrets)         |
-| `hack/validate-examples.sh`              | applies `examples/` to a throwaway cluster with `--dry-run=server` (CI); skips `examples/install.yaml` |
-| `cluster/local/runtimeconfig.yaml`       | the runtime configuration, with `--server-url`, that `make local-deploy` uses |
-| `build/`                                 | the `crossplane/build` submodule: make targets for build, lint, test, xpkg   |
+| `internal/clients/stalwart`              | the client: one JMAP call, singletons, reload, error sanitizing                                                                           |
+| `internal/clients/stalwart/stalwarttest` | an in-memory fake of the management API methods the provider uses, for tests                                                              |
+| `internal/controller/reconciler`         | what every controller shares: provider config → client, wiring                                                                            |
+| `internal/controller/setting`            | the `Setting` controller                                                                                                                  |
+| `internal/controller/controllertest`     | connects controller tests to the fake                                                                                                     |
+| `internal/controller/config`             | the `ProviderConfig` and `ClusterProviderConfig` usage controllers                                                                        |
+| `cmd/provider`                           | the provider binary                                                                                                                       |
+| `examples/**`                            | install, provider configs and a `Setting` (placeholders, no secrets)                                                                      |
+| `hack/validate-examples.sh`              | applies `examples/` to a throwaway cluster with `--dry-run=server` (CI); skips `examples/install.yaml`                                    |
+| `cluster/local/runtimeconfig.yaml`       | the runtime configuration, with `--server-url`, that `make local-deploy` uses                                                             |
+| `build/`                                 | the `crossplane/build` submodule: make targets for build, lint, test, xpkg                                                                |
 
 ## Authentication
 
@@ -185,7 +185,7 @@ defaults to off, so no informer brings other Secrets into its memory.
     the server finished the call, so `failedUpdate` sends the owed reload at once; after a request
     that failed on the way it waits for the next reconcile, as the write may still land.
     `TestOnlyAnErrorThatStoredNothingIsARefusal`, `TestAMethodErrorAfterAStoredWriteStillReloads`,
-    `TestAnUndescribedRefusalIsNotASetError` and `TestAnHTTPErrorTheServerFinishedIsAnAnswer` guard
+    `TestRefusalWithoutTypeIsNotASetError` and `TestAnHTTPErrorTheServerFinishedIsAnAnswer` guard
     it.
   - The managed reconciler puts the stored status back after `Create`, so `set` saves a mark it
     cleared itself; a failed save only costs one more reload.
