@@ -197,7 +197,10 @@ change. The status cannot show that it is fresh, and waiting proves nothing whil
 stopped or failing, so check the value in Stalwart itself before you go on. Nor can
 these checks show an older reload that finished late, as described above: if a request failed or
 the provider pod stopped during the withdrawal, reload the settings yourself once the server has
-settled.
+settled. The provider reloads only after it writes, so these checks also pass when another
+writer had already stored the old value without reloading: the provider then writes nothing and
+the change you withdrew stays active. Unless you know the provider wrote the value, reload the
+server's settings yourself.
 `status.atProvider.differs` lists the names of the properties that differ, never their values.
 
 Do not change a new `Setting`'s spec while it is still being created: wait until it has its
@@ -245,7 +248,9 @@ that change before you take its write access away or delete it: its `Synced` con
 with an `observedGeneration` equal to the new `metadata.generation`, `status.atProvider.differs`
 is empty and no reload is pending. An older status can still say up to date, and then the
 provider may never write the default; when the spec already held the default, check the value in
-Stalwart itself, as for a withdrawal.
+Stalwart itself, as for a withdrawal. As there, the checks also pass when another writer
+stored the default without reloading, so unless you know the provider wrote it, reload the
+server's settings yourself before you make the `Setting` Observe-only or delete it.
 
 The provider forgets a reload it still owes when its `Setting` is deleted. Before you delete a
 `Setting`, take its write access away as described above: make it Observe-only, wait until the
