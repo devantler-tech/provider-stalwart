@@ -185,7 +185,7 @@ defaults to off, so no informer brings other Secrets into its memory.
     the server finished the call, so `failedUpdate` sends the owed reload at once; after a request
     that failed on the way it waits for the next reconcile, as the write may still land.
     `TestOnlyAnErrorThatStoredNothingIsARefusal`, `TestAMethodErrorAfterAStoredWriteStillReloads`,
-    `TestAnUndescribedRefusalIsNotASetError` and `TestAnHTTPErrorTheServerFinishedIsAnAnswer` guard
+    `TestRefusalWithoutTypeIsNotASetError` and `TestAnHTTPErrorTheServerFinishedIsAnAnswer` guard
     it.
   - The managed reconciler puts the stored status back after `Create`, so `set` saves a mark it
     cleared itself; a failed save only costs one more reload.

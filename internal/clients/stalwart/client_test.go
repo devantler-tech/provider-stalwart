@@ -187,10 +187,10 @@ func TestTheHTTPClientIgnoresProxies(t *testing.T) {
 	}
 }
 
-// TestAnUndescribedRefusalIsNotASetError: the controller takes a SetError as
+// TestRefusalWithoutTypeIsNotASetError: the controller takes a SetError as
 // proof that the server stored nothing, so a refusal without a readable type
 // must not become one.
-func TestAnUndescribedRefusalIsNotASetError(t *testing.T) {
+func TestRefusalWithoutTypeIsNotASetError(t *testing.T) {
 	for name, refusal := range map[string]any{
 		"no type":  map[string]any{"description": "x"},
 		"not JSON": "not an object",
