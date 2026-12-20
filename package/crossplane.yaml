@@ -1,0 +1,15 @@
+apiVersion: meta.pkg.crossplane.io/v1
+kind: Provider
+metadata:
+  name: provider-stalwart
+  annotations:
+    meta.crossplane.io/source: github.com/devantler-tech/provider-stalwart
+    meta.crossplane.io/license: Apache-2.0
+    meta.crossplane.io/description: |
+      A native Crossplane provider for the settings of a Stalwart mail
+      server. It manages the server's singleton settings objects through its
+      JMAP management API, with an API key from a Secret, and sends that key
+      only to the server its command line names.
+spec:
+  capabilities:
+    - SafeStart

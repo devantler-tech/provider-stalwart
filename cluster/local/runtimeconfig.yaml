@@ -1,0 +1,20 @@
+---
+# The DeploymentRuntimeConfig that make local-deploy gives the provider. The
+# provider refuses to start without --server-url. No Stalwart server runs in
+# the kind cluster and local-deploy creates no Setting, so the URL only has to
+# be one the provider accepts; .invalid never resolves.
+apiVersion: pkg.crossplane.io/v1beta1
+kind: DeploymentRuntimeConfig
+metadata:
+  name: runtimeconfig-provider-stalwart
+spec:
+  deploymentTemplate:
+    spec:
+      selector: {}
+      template:
+        spec:
+          containers:
+            - name: package-runtime
+              args:
+                - --debug
+                - --server-url=https://stalwart.invalid
