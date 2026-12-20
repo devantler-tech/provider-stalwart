@@ -175,7 +175,10 @@ before the write lands. The write then waits, stored but not active, until the p
 drift at a later reconcile and writes the spec again. That needs drift in a value the spec still
 sets: a property removed from the spec, or a key the spec never set that the late write put back,
 is not compared, so nothing repairs it.
-Any reload before that, such as one made in the web administration, activates it. When a
+Any reload before that, such as one made in the web administration, activates it. The
+provider may also send a reload twice: when it stops after the server reloaded but before it
+saved that, its next start finds the mark and reloads again, which activates whatever another
+writer has stored in between. When a
 `Setting` reports that the server's settings cannot
 be reloaded, that a request to the server failed, or the provider pod has stopped while it may have
 been writing, check the stored settings in the web administration, and reload them yourself once

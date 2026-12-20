@@ -120,8 +120,9 @@ defaults to off, so no informer brings other Secrets into its memory.
   is an object of the same `@type`, or whole when the `@type` differs. An array is compared and
   sent whole, so an item's left-out keys are not kept (`TestAnArrayIsComparedAndReplacedWhole`).
   After an update it sends
-  `ReloadSettings`, and not when nothing differs: adopting a singleton that already matches writes
-  nothing. `TestCreateAdoptsWithoutWritingWhenNothingDiffers`,
+  `ReloadSettings`, and not when nothing differs and no reload is owed: adopting a singleton that
+  already matches writes nothing, while a reload an earlier write still owes is sent even when the
+  values match. `TestCreateAdoptsWithoutWritingWhenNothingDiffers`,
   `TestCreateSetsWhatDiffersKeepingUnmanagedKeysAndReloads`, `TestAnotherVariantReplacesTheWholeValue`
   and `TestSubsetAndMerge` guard it.
 - **Values are compared as the server stores them.** `desired` refuses a top-level name with `/`,
