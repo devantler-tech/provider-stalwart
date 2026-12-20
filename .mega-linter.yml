@@ -37,8 +37,8 @@ FILTER_REGEX_EXCLUDE: (megalinter-reports/.*|package/crds/.*)
 
 # controller-gen and angryjet output (zz_generated.*.go) and the generated CRDs
 # repeat the same blocks by design. build/ is the Crossplane build submodule.
-# Passing --ignore replaces the default list. Workflow duplication is tracked in #4.
-COPYPASTE_JSCPD_ARGUMENTS: '--ignore "**/megalinter-reports/**,**/zz_generated.*.go,**/package/crds/**,**/build/**,**/.github/workflows/**"'
+# Passing --ignore replaces the default list.
+COPYPASTE_JSCPD_ARGUMENTS: '--ignore "**/megalinter-reports/**,**/zz_generated.*.go,**/package/crds/**,**/build/**"'
 
 # The release workflow names its own signing identity
 # (https://github.com/<repo>/.github/workflows/<file>@refs/tags/), which is a
