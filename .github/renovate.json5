@@ -132,6 +132,9 @@
       // We want dedicated PRs for each bump to non-kubernetes Go dependencies, but
       // only if there are known vulnerabilities in the current version.
       "matchDatasources": ["go"],
+      // Only go.mod: the govulncheck version in the workflows is a go
+      // datasource too, and must keep its updates.
+      "matchManagers": ["gomod"],
       "matchPackageNames": ["!k8s.io{/,}**", "!sigs.k8s.io{/,}**"],
       "enabled": false,
       "matchUpdateTypes": ["major"]
@@ -141,6 +144,7 @@
       // dependencies, but only if there are known vulnerabilities in the current
       // version.
       "matchDatasources": ["go"],
+      "matchManagers": ["gomod"],
       "matchPackageNames": ["!k8s.io{/,}**", "!sigs.k8s.io{/,}**"],
       "enabled": false,
       "matchUpdateTypes": ["minor", "patch", "digest"],

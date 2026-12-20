@@ -318,6 +318,9 @@ all change:
    and a reload activates everything the old server stores, changes from its web administration
    included. If the old server will keep serving, check in its web administration that what it
    stores is what it should serve, then reload its settings yourself before you go on.
+   Do the same, whatever the marks show, if a request to the old server may still have been
+   running when the provider stopped: a write that lands late leaves no mark, as described under
+   [Use](#use).
 
 3. First suspend whatever else writes the configs or their key Secrets, such as a Flux
    `Kustomization` or a Secret operator, until step 4's checks pass, and point its source at the new
