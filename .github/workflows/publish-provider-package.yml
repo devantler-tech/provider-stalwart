@@ -80,7 +80,7 @@ jobs:
       VERSION: ${{ needs.resolve-version.outputs.version }}
     steps:
       - name: Set up container builder
-        uses: devantler-tech/.github/actions/setup-container-builder@8bd3b0f40d5653ef25a754abe43b75bd80c729a8
+        uses: devantler-tech/.github/actions/setup-container-builder@cd5f688716c445d8fee0b3af8283918b55a48ef2 # v26.21.0
         with:
           # Always install a fresh builder binary for a release.
           buildx-version: ${{ env.DOCKER_BUILDX_VERSION }}
