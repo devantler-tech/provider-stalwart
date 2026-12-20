@@ -56,9 +56,8 @@ jobs:
 
   publish-provider-package:
     # Builds the xpkg and pushes it to ghcr.io/devantler-tech with steps this
-    # repository owns, mirroring the build in ci.yml. The organization refuses
-    # any action that is not pinned to a full commit SHA, so keep every `uses:`
-    # here a 40-hex commit.
+    # repository owns, using the same builder setup as ci.yml. External actions
+    # are pinned to full commit SHAs.
     #
     # Needs packages:write to push and contents:read to check out. It does no
     # OIDC/cosign keyless signing itself, so id-token:write is intentionally
@@ -80,18 +79,12 @@ jobs:
       # inline ${{ }} in run:, so its contents cannot inject shell syntax.
       VERSION: ${{ needs.resolve-version.outputs.version }}
     steps:
-      - name: Setup QEMU
-        uses: docker/setup-qemu-action@ce360397dd3f832beb865e1373c09c0e9f86d70a # v4.0.0
+      - name: Set up container builder
+        uses: devantler-tech/.github/actions/setup-container-builder@8bd3b0f40d5653ef25a754abe43b75bd80c729a8
         with:
-          platforms: all
-
-      - name: Setup Docker Buildx
-        uses: docker/setup-buildx-action@4d04d5d9486b7bd6fa91e7baf45bbb4f8b9deedd # v4.0.0
-        with:
-          version: ${{ env.DOCKER_BUILDX_VERSION }}
-          install: true
-          # A release must not run a builder binary restored from a cache.
-          cache-binary: false
+          # Always install a fresh builder binary for a release.
+          buildx-version: ${{ env.DOCKER_BUILDX_VERSION }}
+          cache-binary: "false"
 
       - name: Log in to GHCR
         uses: docker/login-action@650006c6eb7dba73a995cc03b0b2d7f5ca915bee # v4.2.0
