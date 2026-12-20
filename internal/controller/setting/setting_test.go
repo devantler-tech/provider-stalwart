@@ -237,6 +237,22 @@ func TestAPendingReloadIsNotUpToDate(t *testing.T) {
 	}
 }
 
+func pauseFirstReadUntilSecond(srv *stalwarttest.Server) {
+	secondRead := make(chan struct{})
+	var reads atomic.Int32
+	srv.BeforeGetAnswer = func() {
+		switch reads.Add(1) {
+		case 1:
+			select {
+			case <-secondRead:
+			case <-time.After(300 * time.Millisecond):
+			}
+		case 2:
+			close(secondRead)
+		}
+	}
+}
+
 // TestConcurrentSettingsKeepEachOthersKeys makes the reads of two Settings
 // that manage different keys of one property interleave, when they can: the
 // first read waits for the second. Without the per-object lock, both write
@@ -244,22 +260,7 @@ func TestAPendingReloadIsNotUpToDate(t *testing.T) {
 // Each Update has its own client, as each reconcile does.
 func TestConcurrentSettingsKeepEachOthersKeys(t *testing.T) {
 	srv, c := controllertest.Client(t)
-	second := make(chan struct{})
-	var gets atomic.Int32
-	srv.BeforeGetAnswer = func() {
-		if gets.Add(1) == 1 {
-			select {
-			case <-second:
-			case <-time.After(300 * time.Millisecond):
-			}
-			return
-		}
-		select {
-		case <-second:
-		default:
-			close(second)
-		}
-	}
+	pauseFirstReadUntilSecond(srv)
 	a := setting("Http", `{"rateLimitAnonymous": {"count": 50}}`, true)
 	b := setting("Http", `{"rateLimitAnonymous": {"period": "2m"}}`, true)
 	var wg sync.WaitGroup
@@ -559,22 +560,7 @@ func TestARevertIsNeverActivatedOnItsOwn(t *testing.T) {
 func TestSettingsOfDifferentObjectsNeverOverlap(t *testing.T) {
 	srv, _ := controllertest.Client(t)
 	srv.Singletons["Authentication"] = map[string]any{"maxFailedAttempts": float64(3)}
-	second := make(chan struct{})
-	var gets atomic.Int32
-	srv.BeforeGetAnswer = func() {
-		if gets.Add(1) == 1 {
-			select {
-			case <-second:
-			case <-time.After(300 * time.Millisecond):
-			}
-			return
-		}
-		select {
-		case <-second:
-		default:
-			close(second)
-		}
-	}
+	pauseFirstReadUntilSecond(srv)
 	a := setting("Http", `{"usePermissiveCors": true}`, true)
 	b := setting("Authentication", `{"maxFailedAttempts": 5}`, true)
 	var wg sync.WaitGroup

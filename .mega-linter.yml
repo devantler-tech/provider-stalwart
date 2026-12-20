@@ -36,11 +36,9 @@ FILTER_REGEX_EXCLUDE: (megalinter-reports/.*|package/crds/.*)
 # staticcheck ST1000 checks per package instead (see revive.toml).
 
 # controller-gen and angryjet output (zz_generated.*.go) and the generated CRDs
-# repeat the same blocks by design. Table-driven tests repeat their cases by
-# design too, so tests are skipped, as in provider-umami and ksail. build/ is the
-# Crossplane build submodule. Passing --ignore replaces the default list, which
-# skipped the workflows and MegaLinter's own reports.
-COPYPASTE_JSCPD_ARGUMENTS: '--ignore "**/megalinter-reports/**,**/zz_generated.*.go,**/*_test.go,**/package/crds/**,**/build/**,**/.github/workflows/**"'
+# repeat the same blocks by design. build/ is the Crossplane build submodule.
+# Passing --ignore replaces the default list. Workflow duplication is tracked in #4.
+COPYPASTE_JSCPD_ARGUMENTS: '--ignore "**/megalinter-reports/**,**/zz_generated.*.go,**/package/crds/**,**/build/**,**/.github/workflows/**"'
 
 # The release workflow names its own signing identity
 # (https://github.com/<repo>/.github/workflows/<file>@refs/tags/), which is a
