@@ -97,6 +97,14 @@ func newScheme(t *testing.T) *runtime.Scheme {
 	return scheme
 }
 
+func newReconcilerFixture(t *testing.T, objects ...client.Object) (*stalwarttest.Server, client.Client) {
+	t.Helper()
+	srv := stalwarttest.New()
+	t.Cleanup(srv.Close)
+	kube := fake.NewClientBuilder().WithScheme(newScheme(t)).WithObjects(objects...).Build()
+	return srv, kube
+}
+
 func TestNewClient(t *testing.T) {
 	notSecret := cpc(mrNamespace)
 	notSecret.Spec.Credentials.Source = xpv2.CredentialsSourceEnvironment
@@ -191,9 +199,7 @@ func TestNewClient(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			srv := stalwarttest.New()
-			defer srv.Close()
-			kube := fake.NewClientBuilder().WithScheme(newScheme(t)).WithObjects(tc.objs...).Build()
+			srv, kube := newReconcilerFixture(t, tc.objs...)
 			usage := &tracker{}
 			c, err := NewClient(context.Background(), kube, kube, usage, stalwart.Settings{ServerURL: srv.URL, AllowHTTP: true}, tc.mg)
 			if usage.tracked != tc.wantTrack {
@@ -312,9 +318,7 @@ func TestConnectWhileDeletingWhenTheKindDeletes(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			srv := stalwarttest.New()
-			defer srv.Close()
-			kube := fake.NewClientBuilder().WithScheme(newScheme(t)).WithObjects(keySecret("crossplane-system", "api-key", stalwarttest.Key), cpc(tc.allowed)).Build()
+			srv, kube := newReconcilerFixture(t, keySecret("crossplane-system", "api-key", stalwarttest.Key), cpc(tc.allowed))
 			cr := setting(mrNamespace, v1alpha1.ClusterProviderConfigKind)
 			cr.SetDeletionTimestamp(ptr.To(metav1.Now()))
 			called := false

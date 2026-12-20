@@ -34,6 +34,15 @@ func client(t *testing.T, url, key string) *stalwart.Client {
 	return c
 }
 
+func updateHTTP(t *testing.T, handler http.HandlerFunc) error {
+	t.Helper()
+	srv := httptest.NewServer(handler)
+	defer srv.Close()
+	return client(t, srv.URL, stalwarttest.Key).UpdateSingleton(
+		context.Background(), "Http", map[string]any{cors: true},
+	)
+}
+
 func TestCheckSettings(t *testing.T) {
 	withUserInfo := url.URL{Scheme: "https", Host: "mail.example.com", User: url.UserPassword("user", "pass")}
 	for _, tc := range []struct {
@@ -197,13 +206,11 @@ func TestRefusalWithoutTypeIsNotASetError(t *testing.T) {
 		"no type":  map[string]any{"description": "x"},
 		"not JSON": "not an object",
 	} {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		err := updateHTTP(t, func(w http.ResponseWriter, _ *http.Request) {
 			_ = json.NewEncoder(w).Encode(map[string]any{responses: []any{
 				[]any{"x:Http/set", map[string]any{"notUpdated": map[string]any{"singleton": refusal}}, "c"},
 			}})
-		}))
-		err := client(t, srv.URL, stalwarttest.Key).UpdateSingleton(context.Background(), "Http", map[string]any{cors: true})
-		srv.Close()
+		})
 		var set *stalwart.SetError
 		if err == nil || errors.As(err, &set) {
 			t.Errorf("%s: UpdateSingleton error = %v, want a plain error", name, err)
@@ -222,11 +229,9 @@ func TestAnHTTPErrorTheServerFinishedIsAnAnswer(t *testing.T) {
 		http.StatusServiceUnavailable:  false,
 		http.StatusGatewayTimeout:      false,
 	} {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		err := updateHTTP(t, func(w http.ResponseWriter, _ *http.Request) {
 			http.Error(w, "x", status)
-		}))
-		err := client(t, srv.URL, stalwarttest.Key).UpdateSingleton(context.Background(), "Http", map[string]any{cors: true})
-		srv.Close()
+		})
 		var answer *stalwart.AnswerError
 		if err == nil || errors.As(err, &answer) != want {
 			t.Errorf("HTTP %d: UpdateSingleton error = %v, want an AnswerError: %t", status, err, want)
@@ -238,16 +243,14 @@ func TestAnHTTPErrorTheServerFinishedIsAnAnswer(t *testing.T) {
 // controller drop the reload, so an answer that also confirms the update,
 // which may have stored it, must not become one.
 func TestAnAnswerThatBothConfirmsAndRefusesIsNotARefusal(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	err := updateHTTP(t, func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{responses: []any{
 			[]any{"x:Http/set", map[string]any{
 				"updated":    map[string]any{"singleton": nil},
 				"notUpdated": map[string]any{"singleton": map[string]any{"type": "invalidProperties"}},
 			}, "c"},
 		}})
-	}))
-	defer srv.Close()
-	err := client(t, srv.URL, stalwarttest.Key).UpdateSingleton(context.Background(), "Http", map[string]any{cors: true})
+	})
 	var answer *stalwart.AnswerError
 	if !errors.As(err, &answer) {
 		t.Errorf("UpdateSingleton error = %v, want an AnswerError", err)
@@ -268,13 +271,11 @@ func TestAnUpdateIsConfirmedOnlyByNullOrAnObject(t *testing.T) {
 		"a string":  {"ok", false},
 		"an array":  {[]any{}, false},
 	} {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		err := updateHTTP(t, func(w http.ResponseWriter, _ *http.Request) {
 			_ = json.NewEncoder(w).Encode(map[string]any{responses: []any{
 				[]any{"x:Http/set", map[string]any{"updated": map[string]any{stalwart.SingletonID: tc.ack}}, "c"},
 			}})
-		}))
-		err := client(t, srv.URL, stalwarttest.Key).UpdateSingleton(context.Background(), "Http", map[string]any{cors: true})
-		srv.Close()
+		})
 		var answer *stalwart.AnswerError
 		if tc.want && err != nil || !tc.want && !errors.As(err, &answer) {
 			t.Errorf("%s: UpdateSingleton error = %v, confirmed should be %t", name, err, tc.want)
