@@ -242,6 +242,7 @@ is mirrored by `stalwarttest`:
 ## Validate before every PR
 
 ```sh
+(set -e                  # a subshell that stops at the first check that fails
 make submodules          # an ordinary clone lacks the build submodule that every make target needs
 test -z "$(git status --porcelain)"  # start clean: commit your work first
 make generate            # go generate ./apis/... + go mod tidy; never hand-edit generated output
@@ -250,6 +251,7 @@ go build ./...           # compiles
 go vet ./...
 go test ./...            # includes the example and CRD-rule validation
 make lint                # golangci-lint, 0 issues
+)
 ```
 
 `make build` additionally assembles the Crossplane package image (xpkg) — it needs Docker and is what CI
