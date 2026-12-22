@@ -172,7 +172,7 @@ func TestDeleteNeverCallsTheServer(t *testing.T) {
 }
 
 func TestSubsetAndMerge(t *testing.T) {
-	live := map[string]any{variantKey: "A", "x": float64(1), "y": map[string]any{"z": "on"}}
+	live := map[string]any{variantKey: "A", "x": float64(1), "y": map[string]any{"z": true}}
 	if !subset("", map[string]any{"y": map[string]any{}}, live) || subset("", map[string]any{variantKey: "B"}, live) {
 		t.Error("subset")
 	}
@@ -862,7 +862,7 @@ func TestAWriteDoesNotWaitForAChecksTurn(t *testing.T) {
 // TestASetIsComparedAndReplacedWhole covers the sets of the management API:
 // objects whose keys are the members and whose values are all true.
 func TestASetIsComparedAndReplacedWhole(t *testing.T) {
-	const trusted = "trusted"
+	const trusted = "proxyTrustedNetworks"
 	members := func(names ...string) map[string]any {
 		s := map[string]any{}
 		for _, n := range names {
@@ -888,12 +888,19 @@ func TestASetIsComparedAndReplacedWhole(t *testing.T) {
 			t.Errorf("%s: merge = %v, want exactly the spec's members %v", name, got, tc.want)
 		}
 	}
-	// An object with any other value is not a set: keys the spec leaves out stay.
-	object := map[string]any{"enable": true, "level": "info"}
-	if d := differing(map[string]any{trusted: members("enable")}, map[string]any{trusted: object}); len(d) != 0 {
-		t.Errorf("an object with an unmanaged key: differing = %v, want none", d)
+}
+
+// TestAnObjectOfSwitchesIsNotASet covers an object that holds only true
+// switches after the provider's own write: the next reconcile must still
+// leave the switch alone that the spec does not name.
+func TestAnObjectOfSwitchesIsNotASet(t *testing.T) {
+	want := map[string]any{"switches": map[string]any{"enable": true}}
+	live := map[string]any{"switches": map[string]any{"enable": false, "keep": true}}
+	stored := map[string]any{"switches": merge("switches", want["switches"], live["switches"])}
+	if both := map[string]any{"enable": true, "keep": true}; !reflect.DeepEqual(stored["switches"], any(both)) {
+		t.Fatalf("first write = %v, want %v", stored["switches"], both)
 	}
-	if got := merge(trusted, members("enable"), object); !reflect.DeepEqual(got, any(object)) {
-		t.Errorf("an object with an unmanaged key: merge = %v, want %v", got, object)
+	if d := differing(want, stored); len(d) != 0 {
+		t.Errorf("second reconcile: differing = %v, want none", d)
 	}
 }

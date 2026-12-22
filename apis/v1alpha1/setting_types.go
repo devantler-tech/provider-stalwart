@@ -29,8 +29,8 @@ type SettingParameters struct {
 	// Value holds the properties to manage, as the management API takes
 	// them. Properties it leaves out are not managed. An object value is
 	// compared and sent by the keys it sets, unless its @type differs from
-	// the live one, in which case it replaces it. A set, an object whose
-	// values are all true, and an expression's match object are compared
+	// the live one, in which case it replaces it. A set the README names,
+	// such as bind, and an expression's match object are compared
 	// and sent whole. Never put a secret here:
 	// Stalwart takes every secret property as a reference to an environment
 	// variable or a file of the server, such as
