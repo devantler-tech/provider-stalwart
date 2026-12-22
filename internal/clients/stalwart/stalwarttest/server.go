@@ -158,10 +158,15 @@ func (s *Server) keyed(method, verb string, args map[string]json.RawMessage, obj
 	switch verb {
 	case "query":
 		ids := slices.Sorted(maps.Keys(objects))
-		answer := map[string]any{"ids": ids, "position": 0}
+		answer := map[string]any{"position": 0}
 		if !s.HideTotal {
 			answer["total"] = len(ids)
 		}
+		var limit int
+		if json.Unmarshal(args["limit"], &limit) == nil && limit > 0 && limit < len(ids) {
+			ids = ids[:limit]
+		}
+		answer["ids"] = ids
 		return method, answer
 	case "get":
 		return getFrom(method, args, objects)
@@ -184,7 +189,11 @@ func (s *Server) create(method string, create, objects map[string]map[string]any
 			notCreated[ref] = map[string]any{typeKey: "validationFailed", "properties": refused}
 			continue
 		}
-		id := fmt.Sprintf("n%d", len(objects))
+		n := len(objects)
+		for objects[fmt.Sprintf("n%d", n)] != nil {
+			n++
+		}
+		id := fmt.Sprintf("n%d", n)
 		objects[id] = props
 		created[ref] = map[string]any{"id": id}
 	}

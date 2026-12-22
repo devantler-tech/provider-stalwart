@@ -6,12 +6,14 @@ package setting
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/meta"
+	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 
 	"github.com/devantler-tech/provider-stalwart/apis/v1alpha1"
@@ -23,6 +25,7 @@ import (
 const (
 	listenerType = "NetworkListener"
 	listenerSet  = "x:NetworkListener/set"
+	nameKey      = "name"
 )
 
 // listeners starts a fake server with two listeners.
@@ -30,8 +33,8 @@ func listeners(t *testing.T) (*stalwarttest.Server, *stalwart.Client) {
 	t.Helper()
 	srv, c := controllertest.Client(t)
 	srv.Keyed = map[string]map[string]map[string]any{listenerType: {
-		"a": {"name": "smtp", "useTls": true, "bind": map[string]any{"0.0.0.0:25": true}},
-		"b": {"name": "imaps", "useTls": true, "bind": map[string]any{"0.0.0.0:993": true}, "protocol": "imap"},
+		"a": {nameKey: "smtp", "useTls": true, "bind": map[string]any{"0.0.0.0:25": true}},
+		"b": {nameKey: "imaps", "useTls": true, "bind": map[string]any{"0.0.0.0:993": true}, "protocol": "imap"},
 	}}
 	return srv, c
 }
@@ -78,7 +81,7 @@ func TestAMissingObjectIsReportedAndOnlyCreateMakesIt(t *testing.T) {
 	if _, err := ext(c).Create(ctx, cr); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	if got, want := srv.Keyed[listenerType]["n2"], map[string]any{"name": "submissions", "useTls": true}; !reflect.DeepEqual(got, want) {
+	if got, want := srv.Keyed[listenerType]["n2"], map[string]any{nameKey: "submissions", "useTls": true}; !reflect.DeepEqual(got, want) {
 		t.Errorf("created %v, want match and value together %v", got, want)
 	}
 	if srv.Reloads != 1 || cr.Status.AtProvider.ReloadPending || meta.GetExternalName(cr) != listenerType {
@@ -129,5 +132,88 @@ func TestAnIncompleteListIsNotAMissingObject(t *testing.T) {
 	srv.HideTotal = true
 	if _, err := ext(c).Observe(context.Background(), matched(`{"name": "submissions"}`, `{}`)); err == nil {
 		t.Error("Observe reported a missing object from a list that may be incomplete")
+	}
+}
+
+// onlyCreate lets the Setting observe and create, but not update.
+func onlyCreate(cr *v1alpha1.Setting) *v1alpha1.Setting {
+	cr.SetManagementPolicies(xpv2.ManagementPolicies{xpv2.ManagementActionObserve, xpv2.ManagementActionCreate})
+	return cr
+}
+
+// TestCreateNeverChangesAnObjectThatAppeared: another writer can make the
+// object after Observe reports it missing. Changing it takes Update.
+func TestCreateNeverChangesAnObjectThatAppeared(t *testing.T) {
+	srv, c := listeners(t)
+	cr := onlyCreate(matched(`{"name": "imaps"}`, `{"useTls": false}`))
+	if _, err := ext(c).Create(context.Background(), cr); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if slices.Contains(srv.Calls, listenerSet) || srv.Reloads != 0 {
+		t.Errorf("calls %v, want no write", srv.Calls)
+	}
+}
+
+// TestCreateAloneFinishesItsReload: a Setting that may create but not update
+// still sends the reload a create owes, and changes nothing else.
+func TestCreateAloneFinishesItsReload(t *testing.T) {
+	srv, c := listeners(t)
+	srv.FailReload = true
+	ctx := context.Background()
+	cr := onlyCreate(matched(`{"name": "submissions"}`, `{"useTls": true}`))
+	if _, err := ext(c).Create(ctx, cr); err == nil || !cr.Status.AtProvider.ReloadPending {
+		t.Fatalf("Create = %v, want a failed reload that stays owed", err)
+	}
+	srv.FailReload = false
+	if obs, err := ext(c).Observe(ctx, cr); err != nil || obs.ResourceExists {
+		t.Fatalf("Observe = %+v, %v, want missing, so that Create is called", obs, err)
+	}
+	if _, err := ext(c).Create(ctx, cr); err != nil || srv.Reloads != 1 || cr.Status.AtProvider.ReloadPending {
+		t.Fatalf("second Create: %v, %d reloads, pending %t", err, srv.Reloads, cr.Status.AtProvider.ReloadPending)
+	}
+	if n := len(srv.Keyed[listenerType]); n != 3 {
+		t.Errorf("%d listeners, want 3", n)
+	}
+	if obs, err := ext(c).Observe(ctx, cr); err != nil || !obs.ResourceExists || !obs.ResourceUpToDate {
+		t.Errorf("Observe = %+v, %v, want it up to date", obs, err)
+	}
+}
+
+func TestAMatchAndAValueShareANestedObject(t *testing.T) {
+	srv, c := listeners(t)
+	srv.Keyed[listenerType]["b"]["tlsClientAuth"] = map[string]any{variantKey: "Required"}
+	match := `{"name": "%s", "tlsClientAuth": {"@type": "Required"}}`
+	obs, err := ext(c).Observe(context.Background(), matched(strings.Replace(match, "%s", "imaps", 1), `{"tlsClientAuth": {}}`))
+	if err != nil || !obs.ResourceUpToDate {
+		t.Errorf("Observe = %+v, %v, want it up to date", obs, err)
+	}
+	cr := matched(strings.Replace(match, "%s", "submissions", 1), `{"tlsClientAuth": {"depth": "1"}}`)
+	if _, err := ext(c).Create(context.Background(), cr); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	want := map[string]any{variantKey: "Required", "depth": "1"}
+	if got := srv.Keyed[listenerType]["n2"]["tlsClientAuth"]; !reflect.DeepEqual(got, want) {
+		t.Errorf("created %v, want %v", got, want)
+	}
+}
+
+// TestAFullTypeGetsNoMoreObjects: one object more than the client lists would
+// stop every Setting of the type from being checked.
+func TestAFullTypeGetsNoMoreObjects(t *testing.T) {
+	srv, c := listeners(t)
+	l := srv.Keyed[listenerType]
+	for i := len(l); i < stalwart.MaxObjects; i++ {
+		l[fmt.Sprintf("x%d", i)] = map[string]any{nameKey: fmt.Sprintf("extra-%d", i)}
+	}
+	ctx := context.Background()
+	if obs, err := ext(c).Observe(ctx, matched(`{"name": "imaps"}`, `{"useTls": true}`)); err != nil || !obs.ResourceUpToDate {
+		t.Errorf("Observe of an object in a full type = %+v, %v", obs, err)
+	}
+	if _, err := ext(c).Create(ctx, matched(`{"name": "submissions"}`, `{}`)); err == nil || slices.Contains(srv.Calls, listenerSet) {
+		t.Errorf("Create in a full type: error %v, want an error and no write", err)
+	}
+	l["over"] = map[string]any{nameKey: "over"}
+	if _, err := ext(c).Observe(ctx, matched(`{"name": "imaps"}`, `{}`)); err == nil {
+		t.Error("Observe read a type with more objects than the client lists")
 	}
 }

@@ -46,6 +46,7 @@ const (
 	errMatch        = "spec.forProvider.match must be a JSON object of at least one property, without id or a name with /"
 	errMany         = "more than one %s has the properties of spec.forProvider.match, so nothing was compared or written"
 	errMissing      = "no %s has the properties of spec.forProvider.match"
+	errFull         = "no %s has the properties of spec.forProvider.match, and the server has %d, the most the provider can manage"
 	errConflict     = "spec.forProvider.value changes a property that spec.forProvider.match names: the object would no longer match"
 )
 
@@ -98,7 +99,8 @@ type external struct {
 // Every server always has every singleton, so the object is reported
 // missing only until Create has recorded the object type as the external
 // name, and while the Setting is being deleted: Delete changes nothing on
-// the server, so there is nothing to wait for.
+// the server, so there is nothing to wait for. A keyed object is also missing
+// when nothing matches.
 func (e *external) Observe(ctx context.Context, cr *v1alpha1.Setting) (managed.ExternalObservation, error) {
 	if meta.WasDeleted(cr) {
 		return managed.ExternalObservation{}, nil
@@ -113,11 +115,7 @@ func (e *external) Observe(ctx context.Context, cr *v1alpha1.Setting) (managed.E
 	// the reload. The status keeps the differences last observed.
 	pending := cr.Status.AtProvider.ReloadPending
 	if pending && mayWrite(cr) {
-		if meta.GetExternalName(cr) == "" {
-			return managed.ExternalObservation{}, nil
-		}
-		cr.SetConditions(xpv2.Available())
-		return managed.ExternalObservation{ResourceExists: true, Diff: diffPending}, nil
+		return owing(cr), nil
 	}
 	want, live, err := e.check(ctx, cr)
 	if err != nil {
@@ -138,6 +136,16 @@ func (e *external) Observe(ctx context.Context, cr *v1alpha1.Setting) (managed.E
 		ResourceUpToDate: len(differs) == 0 && !pending,
 		Diff:             diff(differs, pending),
 	}, nil
+}
+
+// owing is what Observe reports so that the reconciler calls the method that
+// sends the reload cr owes. It calls Create only for a missing resource.
+func owing(cr *v1alpha1.Setting) managed.ExternalObservation {
+	if meta.GetExternalName(cr) == "" || !allowed(cr, xpv2.ManagementActionUpdate) {
+		return managed.ExternalObservation{}
+	}
+	cr.SetConditions(xpv2.Available())
+	return managed.ExternalObservation{ResourceExists: true, Diff: diffPending}
 }
 
 // check is read, one Setting at a time. A caller whose context ends while it
@@ -226,6 +234,11 @@ func (e *external) find(ctx context.Context, p v1alpha1.SettingParameters, want 
 			return nil, errors.Errorf(errMany, p.Object)
 		}
 		live = &found{id: id, properties: properties}
+	}
+	// One more object would be one the client refuses to list, and then no
+	// Setting of the type could be checked again.
+	if live == nil && len(objects) >= stalwart.MaxObjects {
+		return nil, errors.Errorf(errFull, p.Object, stalwart.MaxObjects)
 	}
 	return live, nil
 }
@@ -325,17 +338,28 @@ func (e *external) set(ctx context.Context, cr *v1alpha1.Setting, create bool) e
 // change is one write to the server.
 type change func(ctx context.Context) error
 
-// whenCreated returns the properties of an object made from match and want.
-// The value wins where both name a property.
+// whenCreated returns the properties of an object made from match and want,
+// merged as an update merges want onto a live object.
 func whenCreated(match, want map[string]any) map[string]any {
 	properties := maps.Clone(match)
-	maps.Copy(properties, want)
+	for k, v := range want {
+		properties[k] = merge(k, v, match[k])
+	}
 	return properties
 }
 
 // changes returns the write that makes live match want, or nil if it does. A
 // missing object is created only if create is set.
-func (e *external) changes(p v1alpha1.SettingParameters, want map[string]any, live *found, create bool) (change, error) {
+//
+// A keyed object that a Setting with an external name finds in Create was not
+// there when Observe looked, or Create was called only to send an owed reload.
+// Nothing is written: changing it takes Update, which the management policies
+// may not allow, and the next reconcile sees whether it differs.
+func (e *external) changes(cr *v1alpha1.Setting, want map[string]any, live *found, create bool) (change, error) {
+	p := cr.Spec.ForProvider
+	if live != nil && create && p.Match != nil && meta.GetExternalName(cr) != "" {
+		return nil, nil
+	}
 	if live == nil {
 		if !create {
 			return nil, errors.Errorf(errMissing, p.Object)
@@ -371,7 +395,7 @@ func (e *external) write(ctx context.Context, cr *v1alpha1.Setting, create bool)
 	if err != nil {
 		return errors.Join(err, e.reload(ctx, cr))
 	}
-	send, err := e.changes(p, want, live, create)
+	send, err := e.changes(cr, want, live, create)
 	if err != nil {
 		return errors.Join(err, e.reload(ctx, cr))
 	}
@@ -421,13 +445,21 @@ func (e *external) readLeavingTime(ctx context.Context, cr *v1alpha1.Setting) (w
 // sends a reload cr owes. For a Setting with an external name that is Update:
 // the reconciler calls Create only for a missing resource. For one without,
 // it calls Create when the policies allow it and otherwise goes on to Update,
-// so either counts. No policies is the default: all of them.
+// so either counts. Create also counts for a keyed object, which it may have
+// made: Observe then reports it missing, so that Create finishes the reload.
 func mayWrite(cr *v1alpha1.Setting) bool {
-	p := cr.GetManagementPolicies()
-	if len(p) == 0 || slices.Contains(p, xpv2.ManagementActionAll) || slices.Contains(p, xpv2.ManagementActionUpdate) {
+	if allowed(cr, xpv2.ManagementActionUpdate) {
 		return true
 	}
-	return meta.GetExternalName(cr) == "" && slices.Contains(p, xpv2.ManagementActionCreate)
+	creates := meta.GetExternalName(cr) == "" || cr.Spec.ForProvider.Match != nil
+	return creates && allowed(cr, xpv2.ManagementActionCreate)
+}
+
+// allowed reports whether cr's management policies allow action. No policies
+// is the default: all of them.
+func allowed(cr *v1alpha1.Setting, action xpv2.ManagementAction) bool {
+	p := cr.GetManagementPolicies()
+	return len(p) == 0 || slices.Contains(p, xpv2.ManagementActionAll) || slices.Contains(p, action)
 }
 
 // reload sends the reload the mark says is owed, if any, and clears the mark.
