@@ -164,9 +164,13 @@ branches, the object under `match`, are compared and replaced whole in the same 
 the branches themselves, so a branch the server has and the spec does not is a difference, and a
 change sends exactly the spec's branches. So is a set, which the management API writes as an
 object with the value `true` for each member, such as `{"10.0.0.1": true}`: a member the server
-has and the spec does not is a difference, and `{}` says the set must be empty. The provider takes
-an object for a set when every value in it is `true`, in the spec and on the server, so also
-name every key of an object that holds nothing but `true` switches. After a change
+has and the spec does not is a difference, and `{}` says the set must be empty. So a `Setting` that
+manages a set must name every member: a write removes the others. The provider knows these sets by
+name: `acceptedAudiences`, `bind`, `defaultAdminRoleIds`, `defaultUserRoleIds`,
+`disabledPermissions`, `enabledPermissions`, `events`, `grantTypes`, `key`, `mxHosts`,
+`oauthScopes`, `overrideProxyTrustedNetworks`, `postLogoutRedirectUris`, `proxyTrustedNetworks`,
+`redirectUris`, `requireScopes`, `roleIds`, `scopes` and `urlPrefix`. Any other set is compared and
+merged by the members the spec names, like an object. After a change
 the provider asks the server to reload its settings (`ReloadSettings`), as Stalwart's
 documentation says an apply should end. Until a reload succeeds,
 `status.atProvider.reloadPending` is `true` and the `Setting` is not up to date, so the provider

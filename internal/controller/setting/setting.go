@@ -539,44 +539,49 @@ func differing(want, live map[string]any) []string {
 // replaced are the keys whose object is content, not a struct: its keys are
 // data the spec states in full, so a key the spec leaves out is not a native
 // default to keep but an entry that must not be there. An expression's
-// branches are such a map, keyed "0", "1" and so on.
-var replaced = map[string]bool{"match": true}
+// branches are such a map, keyed "0", "1" and so on. The others are sets,
+// which the management API writes as an object with the value true for each
+// member: an address the server trusts, for example.
+//
+// They are listed by name, because values cannot tell a set from an object of
+// switches: one that is all true today may not be after the next write.
+var replaced = map[string]bool{
+	"match": true,
 
-// whole reports whether the object want, under key, is compared and sent as a
-// whole: it is under a replaced key, or it and the live value are both sets.
-func whole(key string, want, live map[string]any) bool {
-	return replaced[key] || isSet(want) && isSet(live)
-}
-
-// isSet reports whether o can be a set. The management API writes a set as an
-// object with the value true for each member, so an empty object is one too.
-// A set's keys are its members, so a member the spec leaves out must not be
-// there: an address the server trusts, for example.
-func isSet(o map[string]any) bool {
-	for _, v := range o {
-		if v != true {
-			return false
-		}
-	}
-	return true
+	"acceptedAudiences":            true,
+	"bind":                         true,
+	"defaultAdminRoleIds":          true,
+	"defaultUserRoleIds":           true,
+	"disabledPermissions":          true,
+	"enabledPermissions":           true,
+	"events":                       true,
+	"grantTypes":                   true,
+	"key":                          true,
+	"mxHosts":                      true,
+	"oauthScopes":                  true,
+	"overrideProxyTrustedNetworks": true,
+	"postLogoutRedirectUris":       true,
+	"proxyTrustedNetworks":         true,
+	"redirectUris":                 true,
+	"requireScopes":                true,
+	"roleIds":                      true,
+	"scopes":                       true,
+	"urlPrefix":                    true,
 }
 
 // subset reports whether live, the value under key, matches want. Strings,
 // booleans, numbers, nulls and arrays must be equal, and so must an object
-// under a replaced key and a set. Any other object matches when every key it sets
+// under a replaced key. Any other object matches when every key it sets
 // matches the live object's: keys it leaves out are not managed. A key the
 // live object lacks counts as null.
 func subset(key string, want, live any) bool {
 	wm, ok := want.(map[string]any)
-	if !ok {
+	if !ok || replaced[key] {
 		return equal(want, live)
 	}
 	lm, ok := live.(map[string]any)
 	if !ok {
 		return false
-	}
-	if whole(key, wm, lm) {
-		return equal(want, live)
 	}
 	for k, wv := range wm {
 		if !subset(k, wv, lm[k]) {
@@ -590,11 +595,11 @@ func subset(key string, want, live any) bool {
 // for an object the live object with the desired keys merged onto it, so
 // that keys the spec leaves out keep their values. An object whose @type
 // differs from the live one's is another variant and replaces it whole, and
-// so do a set and an object under a replaced key.
+// so does an object under a replaced key.
 func merge(key string, want, live any) any {
 	wm, ok := want.(map[string]any)
 	lm, isMap := live.(map[string]any)
-	if !ok || !isMap || whole(key, wm, lm) {
+	if !ok || !isMap || replaced[key] {
 		return want
 	}
 	if t, ok := wm[variantKey]; ok && !reflect.DeepEqual(t, lm[variantKey]) {
