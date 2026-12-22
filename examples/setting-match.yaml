@@ -1,5 +1,5 @@
 ---
-# Manages two properties of one object of a type that has several: the listener
+# Manages four properties of one object of a type that has several: the listener
 # whose name is imaps. The provider finds it by match each time, so the ID the
 # server gave it appears nowhere. Its other properties are not managed.
 #
@@ -20,7 +20,9 @@ spec:
     match:
       name: imaps
     value:
+      protocol: imap
       useTls: true
+      implicitTls: true
       # A set: true for each member. The whole set is managed.
       bind:
         "0.0.0.0:993": true

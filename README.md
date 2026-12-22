@@ -14,8 +14,8 @@ which Stalwart 1.x uses for all of its configuration, with an API key from a Sec
 |-----------|-------------------------------------------------------------------------------------------------------------------------------|
 | `Setting` | the properties you choose of one settings object: a singleton, such as `Http`, or one of several, such as a `NetworkListener` |
 
-It is namespaced, in the API group `stalwart.m.crossplane.io/v1alpha1`. A property can also hold the ID the
-server gave another object.
+It is namespaced, in the API group `stalwart.m.crossplane.io/v1alpha1`. A property can
+also hold the ID the server gave another object.
 
 ## Install
 
@@ -146,10 +146,20 @@ properties `match` names, compared as `value` is. Pick properties that identify 
 the server gave it, so a rebuilt server needs no change to the `Setting`.
 
 - If no object matches, the resource does not exist: `Create` makes it from `match` and `value`
-  together, and an Observe-only `Setting` reports it as missing.
+  merged together, and an Observe-only `Setting` reports it as missing.
+- Changing an object that already exists takes `Update`. A `Setting` that may only create reports an
+  error when the object differs, and writes and reloads nothing, not even a reload it owes. To
+  settle that, allow `Update` or correct the object in Stalwart.
+- `match` cannot change, so a `Setting` never leaves one object half done for another. Make a new
+  `Setting` instead.
 - If several match, the `Setting` reports an error and writes nothing.
 - A `value` that changes a property `match` names is refused, since the object would stop matching.
-- The provider refuses a type with more than 100 objects, rather than miss one.
+- The provider refuses a type with more than 200 objects, rather than miss one, and creates none in
+  a type that has 100 or more.
+- If a request to create an object fails on the way, the server may still finish it after the
+  provider has looked again and created another. Where the server does not itself keep the
+  properties in `match` unique, both then match, and the `Setting` reports it: delete one in
+  Stalwart, and then reload the server's settings.
 
 Leave `match` out for a singleton, which every server has.
 
@@ -194,8 +204,8 @@ the provider asks the server to reload its settings (`ReloadSettings`), as Stalw
 documentation says an apply should end. Until a reload succeeds,
 `status.atProvider.reloadPending` is `true` and the `Setting` is not up to date, so the provider
 keeps trying to reload, even once the stored values match the spec,
-as long as the management policies let it write (`Update`, or for a `Setting` without an external
-name also `Create`). An Observe-only `Setting` never sends a reload. To take write access away,
+as long as the management policies let it write (`Update`, or for a `Setting` with `match` or
+without an external name also `Create`). An Observe-only `Setting` never sends a reload. To take write access away,
 change the policies first, wait until the `Synced` condition's `observedGeneration` equals the
 `Setting`'s `metadata.generation`, and only then check `reloadPending`. The provider never
 reconciles one `Setting` twice at once, so by then no reconcile that could still write is running.

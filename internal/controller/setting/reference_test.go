@@ -6,6 +6,7 @@ package setting
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -81,5 +82,20 @@ func TestAnUnclearReferenceWritesNothing(t *testing.T) {
 		if _, err := ext(c).Update(context.Background(), cr); err == nil || slices.Contains(srv.Calls, "x:SystemSettings/set") {
 			t.Errorf("%s: Update error %v, calls %v, want an error and no write", name, err, srv.Calls)
 		}
+	}
+}
+
+// TestAReferenceToAFullType: the limit on creating objects of a type says
+// nothing about referring to them.
+func TestAReferenceToAFullType(t *testing.T) {
+	srv, c := domains(t)
+	for i := range maxManaged {
+		srv.Keyed["Domain"][fmt.Sprintf("x%d", i)] = map[string]any{nameKey: fmt.Sprintf("extra-%d.example", i)}
+	}
+	if _, err := ext(c).Update(context.Background(), referring(`{}`, exampleDomain)); err != nil || srv.Singletons[systemType][domainID] != "d2" {
+		t.Errorf("Update: %v, %s = %v, want d2", err, domainID, srv.Singletons[systemType][domainID])
+	}
+	if _, err := ext(c).Observe(context.Background(), referring(`{}`, `{"name": "example.net"}`)); err == nil || !strings.Contains(err.Error(), "no Domain has the properties of match") || strings.Contains(err.Error(), "creates no more") {
+		t.Errorf("Observe error = %v, want only that the domain is missing", err)
 	}
 }

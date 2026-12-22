@@ -66,10 +66,10 @@ func acknowledges(ack json.RawMessage) bool {
 	return string(ack) == "null" || bytes.HasPrefix(ack, []byte("{"))
 }
 
-// maxObjects is how many objects of one type the client lists. A keyed type of
+// MaxObjects is how many objects of one type the client lists. A keyed type of
 // server settings has a handful, so a type with more is refused rather than
 // read in part: an object it left out would look missing.
-const maxObjects = 100
+const MaxObjects = 200
 
 // ListObjects returns every object of type object, such as NetworkListener,
 // by its ID, with its properties as the server stores them.
@@ -81,7 +81,7 @@ func (c *Client) ListObjects(ctx context.Context, object string) (map[string]map
 		IDs   []string `json:"ids"`
 		Total *int     `json:"total"`
 	}
-	query := map[string]any{"limit": maxObjects, "calculateTotal": true}
+	query := map[string]any{"limit": MaxObjects, "calculateTotal": true}
 	if err := c.call(ctx, "x:"+object+"/query", query, &found); err != nil {
 		return nil, err
 	}
@@ -133,11 +133,11 @@ func (c *Client) CreateObject(ctx context.Context, object string, properties map
 		return err
 	}
 	e, refused := out.NotCreated[createID]
-	confirmed := hasID(out.Created[createID])
+	entry, created := out.Created[createID]
 	switch {
-	case refused && !confirmed:
+	case refused && !created:
 		return setError(e)
-	case confirmed && !refused:
+	case !refused && hasID(entry):
 		return nil
 	}
 	return &AnswerError{Reason: fmt.Sprintf("the Stalwart management API did not confirm the creation of %s", object)}

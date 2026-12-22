@@ -322,3 +322,23 @@ func TestARefusedRequestNamesItsProblemTypeAndNothingElse(t *testing.T) {
 		}
 	}
 }
+
+// TestACreateThatIsBothConfirmedAndRefusedIsNotARefusal: a refusal lets the
+// controller drop the reload, so an answer with an entry in both maps, even
+// one without an ID, must not become one.
+func TestACreateThatIsBothConfirmedAndRefusedIsNotARefusal(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{responses: []any{
+			[]any{"x:NetworkListener/set", map[string]any{
+				"created":    map[string]any{"new": map[string]any{}},
+				"notCreated": map[string]any{"new": map[string]any{"type": "validationFailed"}},
+			}, "c"},
+		}})
+	}))
+	t.Cleanup(srv.Close)
+	err := client(t, srv.URL, "k").CreateObject(context.Background(), "NetworkListener", map[string]any{"name": "imaps"})
+	var answer *stalwart.AnswerError
+	if !errors.As(err, &answer) {
+		t.Errorf("CreateObject error = %v, want an AnswerError", err)
+	}
+}

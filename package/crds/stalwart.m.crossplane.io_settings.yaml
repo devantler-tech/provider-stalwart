@@ -77,6 +77,7 @@ spec:
                       server's ID. If none matches, the object is created from match and
                       value together, when the management policies allow Create. If several
                       match, nothing is written. Deleting a Setting never deletes the object.
+                      Immutable.
                     minProperties: 1
                     type: object
                     x-kubernetes-preserve-unknown-fields: true
@@ -153,6 +154,10 @@ spec:
                 - object
                 - value
                 type: object
+                x-kubernetes-validations:
+                - message: spec.forProvider.match is immutable
+                  rule: has(self.match) == has(oldSelf.match) && (!has(self.match)
+                    || self.match == oldSelf.match)
               managementPolicies:
                 default:
                 - '*'
@@ -233,9 +238,9 @@ spec:
                       object until a reload of the server's settings succeeds: until then
                       the server may still serve its old settings. While it is true, the
                       Setting is not up to date, and the provider reloads again as long as
-                      the management policies let it write: Update, or for a Setting
-                      without an external name also Create. An Observe-only Setting keeps
-                      the mark but never reloads.
+                      the management policies let it write: Update, or for a Setting with
+                      match or without an external name also Create. An Observe-only
+                      Setting keeps the mark but never reloads.
                     type: boolean
                 type: object
               conditions:

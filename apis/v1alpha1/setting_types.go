@@ -41,6 +41,7 @@ type Reference struct {
 }
 
 // SettingParameters are the configurable fields of a Setting.
+// +kubebuilder:validation:XValidation:rule="has(self.match) == has(oldSelf.match) && (!has(self.match) || self.match == oldSelf.match)",message="spec.forProvider.match is immutable"
 type SettingParameters struct {
 	// Object is the type of a management object of the server, such as Http
 	// or NetworkListener: the <Type> of x:<Type>. Immutable.
@@ -57,6 +58,7 @@ type SettingParameters struct {
 	// server's ID. If none matches, the object is created from match and
 	// value together, when the management policies allow Create. If several
 	// match, nothing is written. Deleting a Setting never deletes the object.
+	// Immutable.
 	// +optional
 	// +kubebuilder:validation:Type=object
 	// +kubebuilder:validation:MinProperties=1
@@ -98,9 +100,9 @@ type SettingObservation struct {
 	// object until a reload of the server's settings succeeds: until then
 	// the server may still serve its old settings. While it is true, the
 	// Setting is not up to date, and the provider reloads again as long as
-	// the management policies let it write: Update, or for a Setting
-	// without an external name also Create. An Observe-only Setting keeps
-	// the mark but never reloads.
+	// the management policies let it write: Update, or for a Setting with
+	// match or without an external name also Create. An Observe-only
+	// Setting keeps the mark but never reloads.
 	ReloadPending bool `json:"reloadPending,omitempty"`
 }
 
