@@ -427,8 +427,35 @@ func differing(want, live map[string]any) []string {
 // replaced are the keys whose object is content, not a struct: its keys are
 // data the spec states in full, so a key the spec leaves out is not a native
 // default to keep but an entry that must not be there. An expression's
-// branches are such a map, keyed "0", "1" and so on.
-var replaced = map[string]bool{"match": true}
+// branches are such a map, keyed "0", "1" and so on. The others are sets,
+// which the management API writes as an object with the value true for each
+// member: an address the server trusts, for example.
+//
+// They are listed by name, because values cannot tell a set from an object of
+// switches: one that is all true today may not be after the next write.
+var replaced = map[string]bool{
+	"match": true,
+
+	"acceptedAudiences":            true,
+	"bind":                         true,
+	"defaultAdminRoleIds":          true,
+	"defaultUserRoleIds":           true,
+	"disabledPermissions":          true,
+	"enabledPermissions":           true,
+	"events":                       true,
+	"grantTypes":                   true,
+	"key":                          true,
+	"mxHosts":                      true,
+	"oauthScopes":                  true,
+	"overrideProxyTrustedNetworks": true,
+	"postLogoutRedirectUris":       true,
+	"proxyTrustedNetworks":         true,
+	"redirectUris":                 true,
+	"requireScopes":                true,
+	"roleIds":                      true,
+	"scopes":                       true,
+	"urlPrefix":                    true,
+}
 
 // subset reports whether live, the value under key, matches want. Strings,
 // booleans, numbers, nulls and arrays must be equal, and so must an object

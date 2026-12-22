@@ -858,3 +858,49 @@ func TestAWriteDoesNotWaitForAChecksTurn(t *testing.T) {
 		t.Errorf("calls %v, want the write sent", srv.Calls)
 	}
 }
+
+// TestASetIsComparedAndReplacedWhole covers the sets of the management API:
+// objects whose keys are the members and whose values are all true.
+func TestASetIsComparedAndReplacedWhole(t *testing.T) {
+	const trusted = "proxyTrustedNetworks"
+	members := func(names ...string) map[string]any {
+		s := map[string]any{}
+		for _, n := range names {
+			s[n] = true
+		}
+		return s
+	}
+	for name, tc := range map[string]struct {
+		want, live map[string]any
+		differs    bool
+	}{
+		"the same members":        {members("a", "b"), members("b", "a"), false},
+		"both empty":              {members(), members(), false},
+		"an extra live member":    {members("a"), members("a", "b"), true},
+		"a member where none may": {members(), members("a"), true},
+		"a missing member":        {members("a"), members(), true},
+	} {
+		want, live := map[string]any{trusted: tc.want}, map[string]any{trusted: tc.live}
+		if got := len(differing(want, live)) != 0; got != tc.differs {
+			t.Errorf("%s: differs = %v, want %v", name, got, tc.differs)
+		}
+		if got := merge(trusted, tc.want, tc.live); !reflect.DeepEqual(got, any(tc.want)) {
+			t.Errorf("%s: merge = %v, want exactly the spec's members %v", name, got, tc.want)
+		}
+	}
+}
+
+// TestAnObjectOfSwitchesIsNotASet covers an object that holds only true
+// switches after the provider's own write: the next reconcile must still
+// leave the switch alone that the spec does not name.
+func TestAnObjectOfSwitchesIsNotASet(t *testing.T) {
+	want := map[string]any{"switches": map[string]any{"enable": true}}
+	live := map[string]any{"switches": map[string]any{"enable": false, "keep": true}}
+	stored := map[string]any{"switches": merge("switches", want["switches"], live["switches"])}
+	if both := map[string]any{"enable": true, "keep": true}; !reflect.DeepEqual(stored["switches"], any(both)) {
+		t.Fatalf("first write = %v, want %v", stored["switches"], both)
+	}
+	if d := differing(want, stored); len(d) != 0 {
+		t.Errorf("second reconcile: differing = %v, want none", d)
+	}
+}
