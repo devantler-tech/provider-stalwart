@@ -181,12 +181,12 @@ forProvider:
 ```
 
 The provider looks the ID up on every reconcile. If no object or several match, the `Setting` reports
-an error, and writes and reloads nothing. A property cannot be in both `value` and `references`, and must be at the
-top level of the object. Each reference adds two requests to every read.
+an error, and writes and reloads nothing. A property cannot be in both `value` and `references`, and
+must be at the top level of the object. Each reference adds two requests to every read.
 
-Before you go back to a provider version without `match` or `references`, make each `Setting` that
-uses them Observe-only and wait until it owes no reload: an older version ignores them and could send
-that reload without checking the object.
+Before you go back to a provider version without `match` or `references`, take write access away
+from each `Setting` that uses them, as described below, and make sure that none owes a reload: an
+older version ignores them and could send that reload without checking the object.
 
 A property is compared with its live value at every level of the objects the spec sets: an object
 in the spec matches when every key it sets matches, and a key the server leaves out matches only

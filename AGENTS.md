@@ -111,7 +111,7 @@ defaults to off, so no informer brings other Secrets into its memory.
   prove one), and delete configs and `Setting`s with `--wait=false`, since only the running
   provider removes their finalizers.
 - **`match` finds an object by its properties, never by ID.** `find` lists the type on every read, so
-  the server's ID is never stored. No match is a missing object, which only `Create` makes; two
+  the server's ID is never stored. No match is a missing object, made only if the policies allow `Create`; two
   matches, an incomplete list, or a value that would break the match are errors, and nothing is
   written. `match` holds only text: a CEL rule cannot tell that the keys of a free-form object
   changed. It is immutable, or a write to one object could be left waiting for its reload while
@@ -162,8 +162,11 @@ defaults to off, so no informer brings other Secrets into its memory.
     then reports it missing, and `Create` sends the reload
     (`TestCreateAloneFinishesItsReload`). Without `Update` it changes no object that exists, and if
     that object differs it sends no reload either, which would activate values the spec has
-    withdrawn (`TestCreateAloneNeverChangesAnExistingObject`). For the same reason a keyed object
-    that cannot be found or read keeps its reload owed (`TestAnUnclearMatchWritesNothing`).
+    withdrawn (`TestCreateAloneNeverChangesAnExistingObject`). For the same reason the reload
+    stays owed when the spec's object, or one it refers to, cannot be read, when several match, or
+    when one is missing (`TestAnUnclearMatchWritesNothing`, `TestAnUnclearReferenceWritesNothing`).
+    Only a missing object of the spec's own `match` is made again and then reloaded, if the policies
+    allow `Create` (`TestAnObjectThatGoesWhileAReloadIsOwedIsMadeAgain`).
   - After `Create`, the managed reconciler saves the create annotations and, on a conflict, loads
     the newer object and marks it `Synced` at its generation, though `Create` applied the previous
     one. The status the provider saved can then read as up to date for a spec it has not applied,

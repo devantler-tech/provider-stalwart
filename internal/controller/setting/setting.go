@@ -146,7 +146,17 @@ func (e *external) Observe(ctx context.Context, cr *v1alpha1.Setting) (managed.E
 		ResourceExists:   true,
 		ResourceUpToDate: len(differs) == 0 && !pending,
 		Diff:             diff(differs, pending),
-	}, nil
+	}, held(cr, differs)
+}
+
+// held is the error for a keyed object that differs under policies that let
+// the Setting create it but not correct it: nothing else would report that.
+func held(cr *v1alpha1.Setting, differs []string) error {
+	if cr.Spec.ForProvider.Match == nil || len(differs) == 0 ||
+		allowed(cr, xpv2.ManagementActionUpdate) || !allowed(cr, xpv2.ManagementActionCreate) {
+		return nil
+	}
+	return errNoUpdate
 }
 
 // owing is what Observe reports so that the reconciler calls the method that
@@ -303,17 +313,18 @@ func decoded(raw map[string]json.RawMessage, object string) (map[string]any, err
 // object that already has every value writes nothing.
 func (e *external) Create(ctx context.Context, cr *v1alpha1.Setting) (managed.ExternalCreation, error) {
 	cr.SetConditions(xpv2.Creating())
-	if err := e.set(ctx, cr, true); err != nil {
+	if err := e.set(ctx, cr); err != nil {
 		return managed.ExternalCreation{}, err
 	}
 	meta.SetExternalName(cr, cr.Spec.ForProvider.Object)
 	return managed.ExternalCreation{}, nil
 }
 
-// Update sets the properties that differ. It never creates an object: the
-// management policies may allow Update alone.
+// Update sets the properties that differ. It also makes a keyed object that is
+// gone, if the management policies allow Create: while a reload is owed,
+// Observe reports the object without looking for it.
 func (e *external) Update(ctx context.Context, cr *v1alpha1.Setting) (managed.ExternalUpdate, error) {
-	return managed.ExternalUpdate{}, e.set(ctx, cr, false)
+	return managed.ExternalUpdate{}, e.set(ctx, cr)
 }
 
 // Delete changes nothing. A singleton cannot be deleted, and removing a keyed
@@ -367,14 +378,14 @@ var writes = make(chan struct{}, 1)
 // The managed reconciler puts the stored status back after Create, so set
 // saves a mark it cleared itself; otherwise the next reconcile would reload
 // again. Should that save fail, the cost is that one extra reload.
-func (e *external) set(ctx context.Context, cr *v1alpha1.Setting, create bool) error {
+func (e *external) set(ctx context.Context, cr *v1alpha1.Setting) error {
 	select {
 	case writes <- struct{}{}:
 	case <-ctx.Done():
 		return errors.Wrapf(ctx.Err(), errWait, cr.Spec.ForProvider.Object)
 	}
 	defer func() { <-writes }()
-	return e.write(ctx, cr, create)
+	return e.write(ctx, cr)
 }
 
 // change is one write to the server.
@@ -388,15 +399,15 @@ func whenCreated(match, want map[string]any) map[string]any {
 }
 
 // changes returns the write that makes live match want, or nil if it does. A
-// missing object is created only if create is set.
+// missing object is created only if the management policies allow Create.
 //
 // A keyed object that exists and differs is not changed when the management
 // policies leave out Update, though Create may have been called for it: it
 // appeared after Observe looked, the Setting is new, or a reload is owed.
-func (e *external) changes(cr *v1alpha1.Setting, want map[string]any, live *found, create bool) (change, error) {
+func (e *external) changes(cr *v1alpha1.Setting, want map[string]any, live *found) (change, error) {
 	p := cr.Spec.ForProvider
 	if live == nil {
-		if !create {
+		if !allowed(cr, xpv2.ManagementActionCreate) {
 			return nil, errors.Errorf(errMissing, p.Object)
 		}
 		match, err := matching(p.Match)
@@ -421,12 +432,12 @@ func (e *external) changes(cr *v1alpha1.Setting, want map[string]any, live *foun
 }
 
 // plan reads the object again and returns the write it needs, or nil.
-func (e *external) plan(ctx context.Context, cr *v1alpha1.Setting, create bool) (change, error) {
+func (e *external) plan(ctx context.Context, cr *v1alpha1.Setting) (change, error) {
 	want, live, err := e.readLeavingTime(ctx, cr)
 	if err != nil {
 		return nil, err
 	}
-	return e.changes(cr, want, live, create)
+	return e.changes(cr, want, live)
 }
 
 // looksUp reports whether the spec finds an object by its properties. While
@@ -438,7 +449,7 @@ func looksUp(p v1alpha1.SettingParameters) bool {
 }
 
 // write is set's work, done while it holds the writes lock.
-func (e *external) write(ctx context.Context, cr *v1alpha1.Setting, create bool) error {
+func (e *external) write(ctx context.Context, cr *v1alpha1.Setting) error {
 	p := cr.Spec.ForProvider
 	stored := cr.Status.AtProvider.ReloadPending
 	defer func() {
@@ -446,7 +457,7 @@ func (e *external) write(ctx context.Context, cr *v1alpha1.Setting, create bool)
 			_ = e.save(ctx, cr)
 		}
 	}()
-	send, err := e.plan(ctx, cr, create)
+	send, err := e.plan(ctx, cr)
 	if err != nil && looksUp(p) {
 		return err
 	}
