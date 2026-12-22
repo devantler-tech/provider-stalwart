@@ -445,7 +445,7 @@ func (e *external) plan(ctx context.Context, cr *v1alpha1.Setting) (change, erro
 // describes, so a reload could activate values the spec no longer has: an
 // owed reload waits until every object is found and right.
 func looksUp(p v1alpha1.SettingParameters) bool {
-	return p.Match != nil || p.References != nil
+	return p.Match != nil || len(p.References) != 0
 }
 
 // write is set's work, done while it holds the writes lock.

@@ -184,6 +184,9 @@ The provider looks the ID up on every reconcile. If no object or several match, 
 an error, and writes and reloads nothing. A property cannot be in both `value` and `references`, and
 must be at the top level of the object. Each reference adds two requests to every read.
 
+While a reference cannot be resolved, the `Setting` corrects none of its other properties either. To
+change one before the reference works again, take the entry out of `references`.
+
 Before you go back to a provider version without `match` or `references`, take write access away
 from each `Setting` that uses them, as described below, and make sure that none owes a reload: an
 older version ignores them and could send that reload without checking the object.

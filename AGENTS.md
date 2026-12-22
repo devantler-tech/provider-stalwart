@@ -162,9 +162,10 @@ defaults to off, so no informer brings other Secrets into its memory.
     then reports it missing, and `Create` sends the reload
     (`TestCreateAloneFinishesItsReload`). Without `Update` it changes no object that exists, and if
     that object differs it sends no reload either, which would activate values the spec has
-    withdrawn (`TestCreateAloneNeverChangesAnExistingObject`). For the same reason the reload
-    stays owed when the spec's object, or one it refers to, cannot be read, when several match, or
-    when one is missing (`TestAnUnclearMatchWritesNothing`, `TestAnUnclearReferenceWritesNothing`).
+    withdrawn (`TestCreateAloneNeverChangesAnExistingObject`). For the same reason, a `Setting`
+    with `match` or `references` keeps its reload owed when its object, or one it refers to, cannot
+    be read, when several match, or when one is missing
+    (`TestAnUnclearMatchWritesNothing`, `TestAnUnclearReferenceWritesNothing`).
     Only a missing object of the spec's own `match` is made again and then reloaded, if the policies
     allow `Create` (`TestAnObjectThatGoesWhileAReloadIsOwedIsMadeAgain`).
   - After `Create`, the managed reconciler saves the create annotations and, on a conflict, loads

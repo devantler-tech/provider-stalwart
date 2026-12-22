@@ -66,6 +66,9 @@ func TestAReferenceIsComparedAndWrittenAsAnID(t *testing.T) {
 	if obs, err := ext(c).Observe(ctx, cr); err != nil || obs.ResourceUpToDate {
 		t.Errorf("Observe after the ID changed = %+v, %v, want a difference", obs, err)
 	}
+	if _, err := ext(c).Update(ctx, cr); err != nil || srv.Singletons[systemType][domainID] != "d9" {
+		t.Errorf("Update after the ID changed: %v, %s = %v, want d9", err, domainID, srv.Singletons[systemType][domainID])
+	}
 }
 
 func TestAnUnclearReferenceWritesNothing(t *testing.T) {
@@ -86,6 +89,26 @@ func TestAnUnclearReferenceWritesNothing(t *testing.T) {
 		cr.Status.AtProvider.ReloadPending = true
 		if _, err := ext(c).Update(context.Background(), cr); err == nil || slices.Contains(srv.Calls, "x:SystemSettings/set") || srv.Reloads != 0 {
 			t.Errorf("%s: Update error %v, calls %v, want an error and no write or reload", name, err, srv.Calls)
+		}
+		if !cr.Status.AtProvider.ReloadPending {
+			t.Errorf("%s: the owed reload was forgotten", name)
+		}
+	}
+}
+
+// TestAnEmptyListOfReferencesIsNone: it does not hold back an owed reload when
+// the object cannot be read.
+func TestAnEmptyListOfReferencesIsNone(t *testing.T) {
+	for name, tc := range map[string]struct {
+		references []v1alpha1.Reference
+		want       bool
+	}{
+		"left out": {nil, false},
+		"empty":    {[]v1alpha1.Reference{}, false},
+		"one":      {[]v1alpha1.Reference{{Property: domainID}}, true},
+	} {
+		if got := looksUp(v1alpha1.SettingParameters{References: tc.references}); got != tc.want {
+			t.Errorf("%s: looksUp = %v, want %v", name, got, tc.want)
 		}
 	}
 }
