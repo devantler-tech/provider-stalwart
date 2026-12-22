@@ -46,6 +46,11 @@ network that encrypts the traffic between pods. Without that, anyone who can see
 take the key. The provider ignores `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`, so a request goes
 straight to the URL and never through a proxy that would see the key.
 
+The provider sends one request at a time, however many resources it checks at once, because a
+Stalwart server refuses an account's requests above a small number in flight. When the server
+refuses a request, the error names the HTTP status and the problem type the server gave, such as
+`urn:ietf:params:jmap:error:limit`, and never the server's free text.
+
 Crossplane turns on a provider's resource types only when a `ManagedResourceActivationPolicy`
 activates them. The default policy that Crossplane installs activates every type. If your Crossplane
 installation disables or replaces that default, apply a policy that activates them:
@@ -139,7 +144,10 @@ in the spec matches when every key it sets matches, and a key the server leaves 
 one is merged onto it, so the keys the spec leaves out keep their live values; an object of another
 `@type`, which picks another variant, replaces the live value. An array is compared and replaced
 whole: it matches only when each item equals the live item, keys included, and a change sends the
-spec's array as it is, so keys an item leaves out do not keep their live values. After a change
+spec's array as it is, so keys an item leaves out do not keep their live values. An expression's
+branches, the object under `match`, are compared and replaced whole in the same way: its keys are
+the branches themselves, so a branch the server has and the spec does not is a difference, and a
+change sends exactly the spec's branches. After a change
 the provider asks the server to reload its settings (`ReloadSettings`), as Stalwart's
 documentation says an apply should end. Until a reload succeeds,
 `status.atProvider.reloadPending` is `true` and the `Setting` is not up to date, so the provider

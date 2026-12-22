@@ -171,17 +171,17 @@ func TestDeleteNeverCallsTheServer(t *testing.T) {
 
 func TestSubsetAndMerge(t *testing.T) {
 	live := map[string]any{variantKey: "A", "x": float64(1), "y": map[string]any{"z": true}}
-	if !subset(map[string]any{"y": map[string]any{}}, live) || subset(map[string]any{variantKey: "B"}, live) {
+	if !subset("", map[string]any{"y": map[string]any{}}, live) || subset("", map[string]any{variantKey: "B"}, live) {
 		t.Error("subset")
 	}
-	if !subset(nil, nil) || subset("a", nil) {
+	if !subset("", nil, nil) || subset("", "a", nil) {
 		t.Error("subset treats a missing property as null")
 	}
-	got := merge(map[string]any{"x": float64(2)}, live).(map[string]any)
+	got := merge("", map[string]any{"x": float64(2)}, live).(map[string]any)
 	if got["x"] != float64(2) || got[variantKey] != "A" || got["y"] == nil {
 		t.Errorf("merge kept = %v", got)
 	}
-	if got := merge(map[string]any{variantKey: "B"}, live).(map[string]any); len(got) != 1 {
+	if got := merge("", map[string]any{variantKey: "B"}, live).(map[string]any); len(got) != 1 {
 		t.Errorf("merge of another variant = %v", got)
 	}
 	if d := differing(map[string]any{"b": 1.0, "a": 1.0}, map[string]any{}); !slices.Equal(d, []string{"a", "b"}) {
@@ -359,7 +359,7 @@ func TestNumbersKeepTheirDigits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := json.Marshal(merge(want["rateLimitAnonymous"], live["rateLimitAnonymous"]))
+	b, err := json.Marshal(merge("rateLimitAnonymous", want["rateLimitAnonymous"], live["rateLimitAnonymous"]))
 	if err != nil || string(b) != `{"count":50,"period":9007199254740993}` {
 		t.Errorf("merged = %s, %v; want the live period's digits kept", b, err)
 	}
@@ -592,10 +592,10 @@ func TestSettingsOfDifferentObjectsNeverOverlap(t *testing.T) {
 func TestAnArrayIsComparedAndReplacedWhole(t *testing.T) {
 	live := map[string]any{"a": []any{map[string]any{"k": "v", "extra": true}}}
 	want := map[string]any{"a": []any{map[string]any{"k": "v"}}}
-	if subset(want, live) {
+	if subset("", want, live) {
 		t.Error("an array item that leaves out a live key matched")
 	}
-	got := merge(want["a"], live["a"]).([]any)
+	got := merge("a", want["a"], live["a"]).([]any)
 	if len(got) != 1 || len(got[0].(map[string]any)) != 1 {
 		t.Errorf("merge of an array = %v, want the spec's array whole", got)
 	}
@@ -658,7 +658,7 @@ func TestAWaitingWriteGivesUpWhenItsContextEnds(t *testing.T) {
 func TestANestedVariantReplacesOnlyItsObject(t *testing.T) {
 	live := map[string]any{"x": "old", "y": "kept", "inner": map[string]any{"@type": "A", "k": "1", "j": "dropped"}}
 	want := map[string]any{"x": "new", "inner": map[string]any{"@type": "B", "k": "2"}}
-	got := merge(want, live)
+	got := merge("", want, live)
 	wantMerged := map[string]any{"x": "new", "y": "kept", "inner": map[string]any{"@type": "B", "k": "2"}}
 	if !reflect.DeepEqual(got, wantMerged) {
 		t.Errorf("merge = %v, want %v", got, wantMerged)
@@ -720,5 +720,27 @@ func TestAReadThatStallsLeavesTimeForAnOwedReload(t *testing.T) {
 	}
 	if srv.Reloads != 1 || cr.Status.AtProvider.ReloadPending {
 		t.Errorf("reloads %d, pending %t; want 1, false: the read used the whole deadline", srv.Reloads, cr.Status.AtProvider.ReloadPending)
+	}
+}
+
+func TestAnExpressionsBranchesAreComparedAndReplacedWhole(t *testing.T) {
+	branch := map[string]any{"if": "true", "then": "true"}
+	live := map[string]any{"expn": map[string]any{"else": "false", "match": map[string]any{"0": branch}, "native": true}}
+	for name, match := range map[string]map[string]any{
+		"no branch":      {},
+		"another branch": {"1": branch},
+	} {
+		want := map[string]any{"expn": map[string]any{"else": "false", "match": match}}
+		if d := differing(want, live); !slices.Equal(d, []string{"expn"}) {
+			t.Errorf("%s: differing = %v, want the property with the extra live branch", name, d)
+		}
+		got := merge("expn", want["expn"], live["expn"]).(map[string]any)
+		if !reflect.DeepEqual(got["match"], any(match)) || got["native"] != true {
+			t.Errorf("%s: merge = %v, want the spec's branches whole and the native key kept", name, got)
+		}
+	}
+	same := map[string]any{"expn": map[string]any{"match": map[string]any{"0": branch}}}
+	if d := differing(same, live); d != nil {
+		t.Errorf("differing = %v, want none: the branches are equal and the other keys are not managed", d)
 	}
 }

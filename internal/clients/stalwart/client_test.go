@@ -12,7 +12,10 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/devantler-tech/provider-stalwart/internal/clients/stalwart"
 	"github.com/devantler-tech/provider-stalwart/internal/clients/stalwart/stalwarttest"
@@ -298,5 +301,57 @@ func TestAReloadWithoutAnActionIDIsNotConfirmed(t *testing.T) {
 		if !errors.As(err, &answer) {
 			t.Errorf("%s: ReloadSettings error = %v, want an AnswerError", name, err)
 		}
+	}
+}
+
+func TestARefusedRequestNamesItsProblemTypeAndNothingElse(t *testing.T) {
+	for name, tc := range map[string]struct{ body, want string }{
+		"limit":        {`{"type":"urn:ietf:params:jmap:error:limit","limit":"maxConcurrentRequests","detail":"secret text"}`, "HTTP 400 (urn:ietf:params:jmap:error:limit, limit maxConcurrentRequests)"},
+		"type only":    {`{"type":"urn:ietf:params:jmap:error:notRequest","title":"secret text"}`, "HTTP 400 (urn:ietf:params:jmap:error:notRequest)"},
+		"free text":    {`{"type":"secret text","limit":"x"}`, "HTTP 400"},
+		"odd limit":    {`{"type":"about:blank","limit":"secret text"}`, "HTTP 400 (about:blank)"},
+		"not a object": {`secret text`, "HTTP 400"},
+		"empty":        {``, "HTTP 400"},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(tc.body))
+		}))
+		_, err := client(t, srv.URL, stalwarttest.Key).GetSingleton(context.Background(), "Http")
+		srv.Close()
+		var ae *stalwart.AnswerError
+		if !errors.As(err, &ae) || !strings.HasSuffix(err.Error(), "answered "+tc.want) || strings.Contains(err.Error(), "secret") {
+			t.Errorf("%s: error = %v, want an AnswerError ending in %q without the server's text", name, err, tc.want)
+		}
+	}
+}
+
+func TestRequestsReachTheServerOneAtATime(t *testing.T) {
+	var now, most atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		n := now.Add(1)
+		for {
+			m := most.Load()
+			if n <= m || most.CompareAndSwap(m, n) {
+				break
+			}
+		}
+		time.Sleep(5 * time.Millisecond)
+		now.Add(-1)
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	defer srv.Close()
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			// Each caller has its own client, as each reconcile does.
+			_, _ = client(t, srv.URL, stalwarttest.Key).GetSingleton(context.Background(), "Http")
+		}()
+	}
+	wg.Wait()
+	if most.Load() != 1 {
+		t.Errorf("the server saw %d requests at once, want 1", most.Load())
 	}
 }
