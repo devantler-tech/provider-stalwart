@@ -33,6 +33,9 @@ const (
 	// maxResponse bounds a response body. Settings are small; a larger
 	// answer is refused rather than read.
 	maxResponse = 1 << 20
+	// maxProblem bounds how much of a refused request's body is read for
+	// its problem type.
+	maxProblem = 4 << 10
 )
 
 // userAgent identifies the provider in the server's logs.
@@ -233,8 +236,11 @@ func (c *Client) post(ctx context.Context, method string, args any) ([]byte, err
 // may still be running there, is a plain error.
 func read(resp *http.Response) ([]byte, error) {
 	if resp.StatusCode != http.StatusOK {
-		_, err := io.Copy(io.Discard, io.LimitReader(resp.Body, maxResponse))
-		reason := fmt.Sprintf("the Stalwart management API answered HTTP %d", resp.StatusCode)
+		head, err := io.ReadAll(io.LimitReader(resp.Body, maxProblem))
+		if err == nil {
+			_, err = io.Copy(io.Discard, io.LimitReader(resp.Body, maxResponse))
+		}
+		reason := fmt.Sprintf("the Stalwart management API answered HTTP %d", resp.StatusCode) + problem(head)
 		gateway := resp.StatusCode >= http.StatusBadGateway && resp.StatusCode <= http.StatusGatewayTimeout
 		if err != nil || gateway {
 			return nil, errors.New(reason)
@@ -249,6 +255,42 @@ func read(resp *http.Response) ([]byte, error) {
 		return nil, &AnswerError{Reason: "the Stalwart management API sent an oversized answer"}
 	}
 	return b, nil
+}
+
+// problem names what a refused request's problem document says went wrong,
+// as " (<type>)" or " (<type>, limit <limit>)", or nothing when the body is
+// not such a document. Only the type and the name of the limit are quoted,
+// and only when they are plain identifiers: the title and detail are the
+// server's free text and may repeat part of the request.
+func problem(body []byte) string {
+	var p struct {
+		Type  string `json:"type"`
+		Limit string `json:"limit"`
+	}
+	if json.Unmarshal(body, &p) != nil || !identifier(p.Type) {
+		return ""
+	}
+	if identifier(p.Limit) {
+		return " (" + p.Type + ", limit " + p.Limit + ")"
+	}
+	return " (" + p.Type + ")"
+}
+
+// identifier reports whether s is a short name or URN: letters, digits and
+// the punctuation a problem type uses, nothing that could carry a secret's
+// worth of free text or break a log line.
+func identifier(s string) bool {
+	if s == "" || len(s) > 100 {
+		return false
+	}
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', strings.ContainsRune(":._-", r):
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // decode checks that b is the one answer to the call of method and decodes

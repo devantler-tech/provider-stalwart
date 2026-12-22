@@ -39,6 +39,7 @@ const (
 	errReload       = "the %s settings are stored, but the server's settings cannot be reloaded"
 	errSave         = "cannot save the pending reload of the %s settings, so nothing was written"
 	errWait         = "gave up waiting for another Setting's write; the %s settings are unchanged"
+	errWaitRead     = "gave up waiting for another Setting's check; the %s settings were not read"
 	diffPending     = "a reload of the server's settings is pending"
 	errPath         = "spec.forProvider.value: a property name must not contain /: set a nested key inside its property's object"
 	errValue        = "spec.forProvider.value must be a JSON object of properties, without id"
@@ -114,7 +115,7 @@ func (e *external) Observe(ctx context.Context, cr *v1alpha1.Setting) (managed.E
 		cr.SetConditions(xpv2.Available())
 		return managed.ExternalObservation{ResourceExists: true, Diff: diffPending}, nil
 	}
-	want, live, err := e.read(ctx, cr)
+	want, live, err := e.check(ctx, cr)
 	if err != nil {
 		return managed.ExternalObservation{}, err
 	}
@@ -129,6 +130,18 @@ func (e *external) Observe(ctx context.Context, cr *v1alpha1.Setting) (managed.E
 		ResourceUpToDate: len(differs) == 0 && !pending,
 		Diff:             diff(differs, pending),
 	}, nil
+}
+
+// check is read, one Setting at a time. A caller whose context ends while it
+// waits returns at once: nothing was sent, and the next poll checks again.
+func (e *external) check(ctx context.Context, cr *v1alpha1.Setting) (want, live map[string]any, err error) {
+	select {
+	case reads <- struct{}{}:
+	case <-ctx.Done():
+		return nil, nil, errors.Wrapf(ctx.Err(), errWaitRead, cr.Spec.ForProvider.Object)
+	}
+	defer func() { <-reads }()
+	return e.read(ctx, cr)
 }
 
 // diff describes what keeps a Setting from being up to date: the names of the
@@ -191,6 +204,14 @@ func (e *external) Delete(context.Context, *v1alpha1.Setting) (managed.ExternalD
 
 func (e *external) Disconnect(context.Context) error { return nil }
 
+// reads lets one Setting at a time be checked for drift. The provider checks
+// many resources at once, all on one server and often with one API key, and
+// a server refuses an account's requests above a small number in flight. A
+// write does not wait here: it has its own queue and its deadlines count on
+// its requests leaving at once, so at most one check and one write are in
+// flight together.
+var reads = make(chan struct{}, 1)
+
 // writes serializes every write and reload of every Setting. Two Settings that
 // manage different keys of one property cannot write back a value the other
 // has just changed, unless they disagree on its @type, which replaces the
@@ -251,7 +272,7 @@ func (e *external) write(ctx context.Context, cr *v1alpha1.Setting) error {
 	if differs := differing(want, live); len(differs) > 0 {
 		update := make(map[string]any, len(differs))
 		for _, k := range differs {
-			update[k] = merge(want[k], live[k])
+			update[k] = merge(k, want[k], live[k])
 		}
 		owed := cr.Status.AtProvider.ReloadPending
 		cr.Status.AtProvider.ReloadPending = true
@@ -395,7 +416,7 @@ func decode(raw []byte, v any) error {
 func differing(want, live map[string]any) []string {
 	var out []string
 	for k, w := range want {
-		if !subset(w, live[k]) {
+		if !subset(k, w, live[k]) {
 			out = append(out, k)
 		}
 	}
@@ -403,13 +424,20 @@ func differing(want, live map[string]any) []string {
 	return out
 }
 
-// subset reports whether live matches want. Strings, booleans, numbers,
-// nulls and arrays must be equal. An object matches when every key it sets
+// replaced are the keys whose object is content, not a struct: its keys are
+// data the spec states in full, so a key the spec leaves out is not a native
+// default to keep but an entry that must not be there. An expression's
+// branches are such a map, keyed "0", "1" and so on.
+var replaced = map[string]bool{"match": true}
+
+// subset reports whether live, the value under key, matches want. Strings,
+// booleans, numbers, nulls and arrays must be equal, and so must an object
+// under a replaced key. Any other object matches when every key it sets
 // matches the live object's: keys it leaves out are not managed. A key the
 // live object lacks counts as null.
-func subset(want, live any) bool {
+func subset(key string, want, live any) bool {
 	wm, ok := want.(map[string]any)
-	if !ok {
+	if !ok || replaced[key] {
 		return equal(want, live)
 	}
 	lm, ok := live.(map[string]any)
@@ -417,7 +445,7 @@ func subset(want, live any) bool {
 		return false
 	}
 	for k, wv := range wm {
-		if !subset(wv, lm[k]) {
+		if !subset(k, wv, lm[k]) {
 			return false
 		}
 	}
@@ -427,11 +455,12 @@ func subset(want, live any) bool {
 // merge returns the value to send for one property: the desired value, or
 // for an object the live object with the desired keys merged onto it, so
 // that keys the spec leaves out keep their values. An object whose @type
-// differs from the live one's is another variant and replaces it whole.
-func merge(want, live any) any {
+// differs from the live one's is another variant and replaces it whole, and
+// so does an object under a replaced key.
+func merge(key string, want, live any) any {
 	wm, ok := want.(map[string]any)
 	lm, isMap := live.(map[string]any)
-	if !ok || !isMap {
+	if !ok || !isMap || replaced[key] {
 		return want
 	}
 	if t, ok := wm[variantKey]; ok && !reflect.DeepEqual(t, lm[variantKey]) {
@@ -439,7 +468,7 @@ func merge(want, live any) any {
 	}
 	out := maps.Clone(lm)
 	for k, wv := range wm {
-		out[k] = merge(wv, lm[k])
+		out[k] = merge(k, wv, lm[k])
 	}
 	return out
 }
