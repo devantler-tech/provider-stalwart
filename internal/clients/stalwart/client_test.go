@@ -379,13 +379,25 @@ func TestACallerWaitingForItsTurnReturnsWhenItsContextEnds(t *testing.T) {
 		defer close(done)
 		_, _ = client(t, srv.URL, stalwarttest.Key).GetSingleton(context.Background(), "Http")
 	}()
+	// Release the first request on every way out, so a failure does not
+	// wait for the client's timeout.
+	defer func() { close(release); <-done }()
 	<-entered
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	_, err := client(t, srv.URL, stalwarttest.Key).GetSingleton(ctx, "Http")
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("the waiting caller's error = %v, want its deadline while the first request is still in flight", err)
+	waited := make(chan error, 1)
+	go func() {
+		_, err := client(t, srv.URL, stalwarttest.Key).GetSingleton(ctx, "Http")
+		waited <- err
+	}()
+	// Far below the first request's timeout: a caller that could only
+	// return once the slot is free would not answer in time.
+	select {
+	case err := <-waited:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("the waiting caller's error = %v, want its deadline", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the waiting caller did not return at its deadline while the first request was in flight")
 	}
-	close(release)
-	<-done
 }

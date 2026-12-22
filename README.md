@@ -165,7 +165,8 @@ the server should hold: removing it from `value` writes nothing, so the owed rel
 stored change. If the spec never set that property before, write its old value explicitly. When
 the server refuses the change, or a value cannot be read or compared, the owed reload is sent at
 once, so neither can hold it up; that reload activates what the server stores, a change you have
-reverted included. A change the server refuses, naming why, stores nothing, so it does not make
+reverted included. A read also fails when it waits for its turn, behind another resource's
+request, past its deadline. A change the server refuses, naming why, stores nothing, so it does not make
 the provider reload. Any other error may come after the server stored the change, since Stalwart
 writes a setting before it clears its caches, so it keeps the reload owed. When the server finished
 answering, with an error or with an answer the provider cannot read, the provider sends that reload
