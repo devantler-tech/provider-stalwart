@@ -10,12 +10,12 @@ It is a native Crossplane *provider*, the plug-in that teaches Crossplane one ex
 talks to Stalwart's JMAP management API (`POST /jmap` with the `urn:stalwart:jmap` capability),
 which Stalwart 1.x uses for all of its configuration, with an API key from a Secret.
 
-| Kind      | Manages                                                                    |
-|-----------|----------------------------------------------------------------------------|
-| `Setting` | the properties you choose of one singleton settings object, such as `Http` |
+| Kind      | Manages                                                                                                                       |
+|-----------|-------------------------------------------------------------------------------------------------------------------------------|
+| `Setting` | the properties you choose of one settings object: a singleton, such as `Http`, or one of several, such as a `NetworkListener` |
 
-It is namespaced, in the API group `stalwart.m.crossplane.io/v1alpha1`. Keyed objects, such as
-domains and accounts, are not managed yet.
+It is namespaced, in the API group `stalwart.m.crossplane.io/v1alpha1`. A value cannot yet refer to
+the ID the server gave another object.
 
 ## Install
 
@@ -121,7 +121,8 @@ the `Setting` does not send the reload.
 ## Use
 
 The examples live in the namespace `mail`, the one the example `ClusterProviderConfig` allows. Start
-from [`setting.yaml`](examples/setting.yaml), which manages two properties of `Http`.
+from [`setting.yaml`](examples/setting.yaml), which manages two properties of `Http`, or
+[`setting-match.yaml`](examples/setting-match.yaml), which manages one listener.
 Create the namespace first if it does not exist yet:
 
 ```sh
@@ -130,14 +131,27 @@ kubectl create namespace mail
 
 ### Setting
 
-`object` is the type of a singleton settings object in Stalwart's management API, such as `Http` or
-`Authentication`, and cannot change. `value` is an object of the properties to manage, each exactly
+`object` is the type of a settings object in Stalwart's management API, such as `Http` or
+`NetworkListener`, and cannot change. `value` is an object of the properties to manage, each exactly
 as the management API takes it. Properties it leaves out are not managed and keep their live values.
 A property name must not contain `/`, which the server would read as a path into another property:
 set a nested key inside its property's object instead. Write integers plainly, within the signed
 64-bit range: those keep every digit, so two integers that a floating-point number cannot tell apart
 still differ. Kubernetes itself can round a larger integer, or a number written with an exponent,
 before the provider sees it.
+
+A type such as `NetworkListener` has several objects. `match` picks one: the object that has all the
+properties `match` names, compared as `value` is. Pick properties that identify it, such as
+`{"name": "imaps"}`. The provider looks for the object on every reconcile and never records the ID
+the server gave it, so a rebuilt server needs no change to the `Setting`.
+
+- If no object matches, the resource does not exist: `Create` makes it from `match` and `value`
+  together, and an Observe-only `Setting` reports it as missing.
+- If several match, the `Setting` reports an error and writes nothing.
+- A `value` that changes a property `match` names is refused, since the object would stop matching.
+- The provider refuses a type with more than 100 objects, rather than miss one.
+
+Leave `match` out for a singleton, which every server has.
 
 A property is compared with its live value at every level of the objects the spec sets: an object
 in the spec matches when every key it sets matches, and a key the server leaves out matches only
@@ -254,8 +268,9 @@ the annotation.
 
 ## Deleting
 
-Deleting a `Setting` changes nothing in Stalwart: the singleton keeps its last values, because a
-singleton cannot be deleted. Its deletion never waits on the server, so it finishes even when the
+Deleting a `Setting` changes nothing in Stalwart: the object keeps its last values. A singleton
+cannot be deleted, and the provider never deletes another object either, because that can lose data:
+delete it in Stalwart yourself. The `Setting`'s deletion never waits on the server, so it finishes even when the
 server, the provider config or the key is gone. To restore a default, set it explicitly in a
 `Setting` whose management policies let it write, and wait until the `Setting` is up to date for
 that change before you take its write access away or delete it: its `Synced` condition is `True`
@@ -275,8 +290,9 @@ after the deletion.
 ## Operate
 
 The provider polls each resource every 5 minutes by default (`--poll`). Observing a `Setting` costs
-one request, to read the singleton. A change costs three more, four in all: it reads the singleton
-again right before writing, updates it, and reloads the settings; before the update and after the
+one request, to read the singleton, or two with `match`, to list the objects and read them. A change
+reads the object again right before writing, updates it, and reloads the settings: four requests in
+all for a singleton and six with `match`; before the update and after the
 reload it also writes the `Setting`'s status to Kubernetes.
 
 Leader election is on by default (`--leader-election`), so only one provider pod writes and reloads

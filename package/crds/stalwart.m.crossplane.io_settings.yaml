@@ -38,11 +38,12 @@ spec:
     schema:
       openAPIV3Schema:
         description: |-
-          A Setting is some of the properties of one singleton management object
-          of a Stalwart server, such as Http. Every server always has every
-          singleton, so creating a Setting sets the properties and records the
-          object type as the external name. Deleting it changes nothing on the
-          server: a singleton cannot be deleted, so it keeps its last values.
+          A Setting is some of the properties of one management object of a Stalwart
+          server: a singleton, such as Http, or the one object of another type that
+          match picks. Creating a Setting sets the properties, after creating the
+          object if none matches, and records the object type as the external name.
+          Deleting it changes nothing on the server: the object keeps its last
+          values.
         properties:
           apiVersion:
             description: |-
@@ -67,10 +68,22 @@ spec:
               forProvider:
                 description: SettingParameters are the configurable fields of a Setting.
                 properties:
+                  match:
+                    description: |-
+                      Match picks one object of a type that has several, such as
+                      {"name": "imaps"} for a NetworkListener: the one that has these
+                      properties, compared as value is. Leave it out for a singleton. The
+                      provider looks for the object each time and never records the
+                      server's ID. If none matches, the object is created from match and
+                      value together, when the management policies allow Create. If several
+                      match, nothing is written. Deleting a Setting never deletes the object.
+                    minProperties: 1
+                    type: object
+                    x-kubernetes-preserve-unknown-fields: true
                   object:
                     description: |-
-                      Object is the type of a singleton management object of the server,
-                      such as Http or Authentication: the <Type> of x:<Type>. Immutable.
+                      Object is the type of a management object of the server, such as Http
+                      or NetworkListener: the <Type> of x:<Type>. Immutable.
                     maxLength: 64
                     minLength: 1
                     pattern: ^[A-Z][A-Za-z0-9]{0,63}$

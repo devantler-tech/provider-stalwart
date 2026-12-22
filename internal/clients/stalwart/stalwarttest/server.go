@@ -8,6 +8,8 @@ package stalwarttest
 
 import (
 	"encoding/json"
+	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -26,6 +28,11 @@ type Server struct {
 
 	// Singletons holds each singleton object's properties by type.
 	Singletons map[string]map[string]any
+	// Keyed holds the objects of each keyed type by their ID.
+	Keyed map[string]map[string]map[string]any
+	// HideTotal makes a /query leave out the total, and so not say whether it
+	// listed every object.
+	HideTotal bool
 	// Refuse makes a /set of these properties fail validation.
 	Refuse []string
 	// FailAfterSet, when set, makes a /set store its update and then answer
@@ -129,6 +136,9 @@ func (s *Server) answer(method string, args map[string]json.RawMessage) (string,
 	if object == "Action" && verb == "set" {
 		return method, s.action(args)
 	}
+	if objects, keyed := s.Keyed[object]; keyed {
+		return s.keyed(method, verb, args, objects)
+	}
 	props, known := s.Singletons[object]
 	if !known {
 		return errorName, map[string]any{typeKey: "unknownMethod", "description": "no such object " + object}
@@ -143,18 +153,64 @@ func (s *Server) answer(method string, args map[string]json.RawMessage) (string,
 	}
 }
 
+// keyed answers a call for a type that has several objects.
+func (s *Server) keyed(method, verb string, args map[string]json.RawMessage, objects map[string]map[string]any) (string, any) {
+	switch verb {
+	case "query":
+		ids := slices.Sorted(maps.Keys(objects))
+		answer := map[string]any{"ids": ids, "position": 0}
+		if !s.HideTotal {
+			answer["total"] = len(ids)
+		}
+		return method, answer
+	case "get":
+		return getFrom(method, args, objects)
+	case "set":
+		var create map[string]map[string]any
+		_ = json.Unmarshal(args["create"], &create)
+		if len(create) == 0 {
+			return s.setIn(method, args, objects)
+		}
+		return s.create(method, create, objects)
+	default:
+		return methodError("unknownMethod")
+	}
+}
+
+func (s *Server) create(method string, create, objects map[string]map[string]any) (string, any) {
+	created, notCreated := map[string]any{}, map[string]any{}
+	for ref, props := range create {
+		if refused := s.refused(props); len(refused) > 0 {
+			notCreated[ref] = map[string]any{typeKey: "validationFailed", "properties": refused}
+			continue
+		}
+		id := fmt.Sprintf("n%d", len(objects))
+		objects[id] = props
+		created[ref] = map[string]any{"id": id}
+	}
+	if s.FailAfterSet != "" && len(created) > 0 {
+		return methodError(s.FailAfterSet)
+	}
+	return method, map[string]any{"created": created, "notCreated": notCreated}
+}
+
 func get(method string, args map[string]json.RawMessage, props map[string]any) (string, any) {
+	return getFrom(method, args, map[string]map[string]any{"singleton": props})
+}
+
+func getFrom(method string, args map[string]json.RawMessage, objects map[string]map[string]any) (string, any) {
 	var ids []string
 	if json.Unmarshal(args["ids"], &ids) != nil {
 		return methodError("invalidArguments")
 	}
 	list, missing := []any{}, []string{}
 	for _, id := range ids {
-		if id != "singleton" {
+		props, ok := objects[id]
+		if !ok {
 			missing = append(missing, id)
 			continue
 		}
-		o := map[string]any{"id": "singleton"}
+		o := map[string]any{"id": id}
 		for k, v := range props {
 			o[k] = v
 		}
@@ -163,15 +219,20 @@ func get(method string, args map[string]json.RawMessage, props map[string]any) (
 	return method, map[string]any{"list": list, "notFound": missing}
 }
 
-// set replaces each property it is sent whole, as a JMAP patch does.
 func (s *Server) set(method string, args map[string]json.RawMessage, props map[string]any) (string, any) {
+	return s.setIn(method, args, map[string]map[string]any{"singleton": props})
+}
+
+// setIn replaces each property it is sent whole, as a JMAP patch does.
+func (s *Server) setIn(method string, args map[string]json.RawMessage, objects map[string]map[string]any) (string, any) {
 	var update map[string]map[string]any
 	if json.Unmarshal(args["update"], &update) != nil {
 		return methodError("invalidArguments")
 	}
 	updated, notUpdated := map[string]any{}, map[string]any{}
 	for id, patch := range update {
-		if id != "singleton" {
+		props, ok := objects[id]
+		if !ok {
 			notUpdated[id] = map[string]any{typeKey: "notFound"}
 			continue
 		}

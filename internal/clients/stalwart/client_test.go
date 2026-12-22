@@ -38,8 +38,8 @@ func updateHTTP(t *testing.T, handler http.HandlerFunc) error {
 	t.Helper()
 	srv := httptest.NewServer(handler)
 	defer srv.Close()
-	return client(t, srv.URL, stalwarttest.Key).UpdateSingleton(
-		context.Background(), "Http", map[string]any{cors: true},
+	return client(t, srv.URL, stalwarttest.Key).UpdateObject(
+		context.Background(), "Http", stalwart.SingletonID, map[string]any{cors: true},
 	)
 }
 
@@ -80,7 +80,7 @@ func TestNewRefusesAnEmptyKey(t *testing.T) {
 	}
 }
 
-func TestGetAndUpdateSingleton(t *testing.T) {
+func TestGetAndUpdateObject(t *testing.T) {
 	s := stalwarttest.New()
 	defer s.Close()
 	c := client(t, s.URL, stalwarttest.Key)
@@ -97,11 +97,11 @@ func TestGetAndUpdateSingleton(t *testing.T) {
 		t.Errorf("usePermissiveCors = %s, want false", got[cors])
 	}
 
-	if err := c.UpdateSingleton(ctx, "Http", map[string]any{cors: true}); err != nil {
-		t.Fatalf("UpdateSingleton: %v", err)
+	if err := c.UpdateObject(ctx, "Http", stalwart.SingletonID, map[string]any{cors: true}); err != nil {
+		t.Fatalf("UpdateObject: %v", err)
 	}
 	if s.Singletons["Http"][cors] != true {
-		t.Error("UpdateSingleton did not change the property")
+		t.Error("UpdateObject did not change the property")
 	}
 	if err := c.ReloadSettings(ctx); err != nil || s.Reloads != 1 {
 		t.Fatalf("ReloadSettings: %v, reloads %d", err, s.Reloads)
@@ -114,10 +114,10 @@ func TestErrorsNeverQuoteTheServer(t *testing.T) {
 	s.Refuse = []string{cors}
 	ctx := context.Background()
 
-	err := client(t, s.URL, stalwarttest.Key).UpdateSingleton(ctx, "Http", map[string]any{cors: true})
+	err := client(t, s.URL, stalwarttest.Key).UpdateObject(ctx, "Http", stalwart.SingletonID, map[string]any{cors: true})
 	var se *stalwart.SetError
 	if !errors.As(err, &se) || se.Type != "validationFailed" || len(se.Properties) != 1 {
-		t.Fatalf("UpdateSingleton error = %v, want a validationFailed SetError", err)
+		t.Fatalf("UpdateObject error = %v, want a validationFailed SetError", err)
 	}
 	if strings.Contains(err.Error(), "secret") {
 		t.Errorf("the error quotes the server's description: %v", err)
@@ -213,7 +213,7 @@ func TestRefusalWithoutTypeIsNotASetError(t *testing.T) {
 		})
 		var set *stalwart.SetError
 		if err == nil || errors.As(err, &set) {
-			t.Errorf("%s: UpdateSingleton error = %v, want a plain error", name, err)
+			t.Errorf("%s: UpdateObject error = %v, want a plain error", name, err)
 		}
 	}
 }
@@ -234,7 +234,7 @@ func TestAnHTTPErrorTheServerFinishedIsAnAnswer(t *testing.T) {
 		})
 		var answer *stalwart.AnswerError
 		if err == nil || errors.As(err, &answer) != want {
-			t.Errorf("HTTP %d: UpdateSingleton error = %v, want an AnswerError: %t", status, err, want)
+			t.Errorf("HTTP %d: UpdateObject error = %v, want an AnswerError: %t", status, err, want)
 		}
 	}
 }
@@ -253,7 +253,7 @@ func TestAnAnswerThatBothConfirmsAndRefusesIsNotARefusal(t *testing.T) {
 	})
 	var answer *stalwart.AnswerError
 	if !errors.As(err, &answer) {
-		t.Errorf("UpdateSingleton error = %v, want an AnswerError", err)
+		t.Errorf("UpdateObject error = %v, want an AnswerError", err)
 	}
 }
 
@@ -278,7 +278,7 @@ func TestAnUpdateIsConfirmedOnlyByNullOrAnObject(t *testing.T) {
 		})
 		var answer *stalwart.AnswerError
 		if tc.want && err != nil || !tc.want && !errors.As(err, &answer) {
-			t.Errorf("%s: UpdateSingleton error = %v, confirmed should be %t", name, err, tc.want)
+			t.Errorf("%s: UpdateObject error = %v, confirmed should be %t", name, err, tc.want)
 		}
 	}
 }

@@ -43,6 +43,10 @@ const (
 	diffPending     = "a reload of the server's settings is pending"
 	errPath         = "spec.forProvider.value: a property name must not contain /: set a nested key inside its property's object"
 	errValue        = "spec.forProvider.value must be a JSON object of properties, without id"
+	errMatch        = "spec.forProvider.match must be a JSON object of at least one property, without id or a name with /"
+	errMany         = "more than one %s has the properties of spec.forProvider.match, so nothing was compared or written"
+	errMissing      = "no %s has the properties of spec.forProvider.match"
+	errConflict     = "spec.forProvider.value changes a property that spec.forProvider.match names: the object would no longer match"
 )
 
 // variantKey names the variant of an object value: values of different
@@ -119,7 +123,11 @@ func (e *external) Observe(ctx context.Context, cr *v1alpha1.Setting) (managed.E
 	if err != nil {
 		return managed.ExternalObservation{}, err
 	}
-	differs := differing(want, live)
+	if live == nil {
+		cr.Status.AtProvider = v1alpha1.SettingObservation{ReloadPending: pending}
+		return managed.ExternalObservation{}, nil
+	}
+	differs := differing(want, live.properties)
 	cr.Status.AtProvider = v1alpha1.SettingObservation{Differs: differs, ReloadPending: pending}
 	if meta.GetExternalName(cr) == "" {
 		return managed.ExternalObservation{}, nil
@@ -134,7 +142,7 @@ func (e *external) Observe(ctx context.Context, cr *v1alpha1.Setting) (managed.E
 
 // check is read, one Setting at a time. A caller whose context ends while it
 // waits returns at once: nothing was sent, and the next poll checks again.
-func (e *external) check(ctx context.Context, cr *v1alpha1.Setting) (want, live map[string]any, err error) {
+func (e *external) check(ctx context.Context, cr *v1alpha1.Setting) (want map[string]any, live *found, err error) {
 	select {
 	case reads <- struct{}{}:
 	case <-ctx.Done():
@@ -158,46 +166,104 @@ func diff(differs []string, pending bool) string {
 	return strings.Join(out, "; ")
 }
 
-// read returns the desired and the live properties.
-func (e *external) read(ctx context.Context, cr *v1alpha1.Setting) (want, live map[string]any, err error) {
+// found is the live object a Setting manages.
+type found struct {
+	id         string
+	properties map[string]any
+}
+
+// read returns the desired properties and the live object, which is nil when
+// no object matches the spec's match. A singleton always exists.
+func (e *external) read(ctx context.Context, cr *v1alpha1.Setting) (want map[string]any, live *found, err error) {
 	p := cr.Spec.ForProvider
 	if want, err = desired(p.Value); err != nil {
 		return nil, nil, err
+	}
+	if p.Match != nil {
+		live, err = e.find(ctx, p, want)
+		return want, live, err
 	}
 	raw, err := e.client.GetSingleton(ctx, p.Object)
 	if err != nil {
 		return nil, nil, errors.Wrapf(err, errGet, p.Object)
 	}
-	live = make(map[string]any, len(raw))
+	properties, err := decoded(raw, p.Object)
+	if err != nil {
+		return nil, nil, err
+	}
+	return want, &found{id: stalwart.SingletonID, properties: properties}, nil
+}
+
+// find returns the one object that has the properties of the spec's match, or
+// nil if there is none. Two are an error: the provider cannot tell which one
+// the spec means. It looks on every read, so the ID the server gave the
+// object is never stored and a rebuilt server needs no change to the spec.
+//
+// A value that changes what match names is refused before anything is read: the
+// object would stop matching, and the next reconcile would create another.
+func (e *external) find(ctx context.Context, p v1alpha1.SettingParameters, want map[string]any) (*found, error) {
+	match, err := matching(p.Match)
+	if err != nil {
+		return nil, err
+	}
+	if len(differing(match, whenCreated(match, want))) != 0 {
+		return nil, errors.New(errConflict)
+	}
+	objects, err := e.client.ListObjects(ctx, p.Object)
+	if err != nil {
+		return nil, errors.Wrapf(err, errGet, p.Object)
+	}
+	var live *found
+	for id, raw := range objects {
+		properties, err := decoded(raw, p.Object)
+		if err != nil {
+			return nil, err
+		}
+		if len(differing(match, properties)) != 0 {
+			continue
+		}
+		if live != nil {
+			return nil, errors.Errorf(errMany, p.Object)
+		}
+		live = &found{id: id, properties: properties}
+	}
+	return live, nil
+}
+
+// decoded decodes the properties of an object of the server.
+func decoded(raw map[string]json.RawMessage, object string) (map[string]any, error) {
+	properties := make(map[string]any, len(raw))
 	for k, v := range raw {
 		var x any
 		if decode(v, &x) != nil {
-			return nil, nil, errors.Errorf(errLive, p.Object)
+			return nil, errors.Errorf(errLive, object)
 		}
-		live[k] = x
+		properties[k] = x
 	}
-	return want, live, nil
+	return properties, nil
 }
 
-// Create sets the properties that differ, if any, and records the object
-// type as the external name. Adopting a singleton that already has every
-// value writes nothing.
+// Create sets the properties that differ, if any, or creates the object when
+// none matches, and records the object type as the external name. Adopting an
+// object that already has every value writes nothing.
 func (e *external) Create(ctx context.Context, cr *v1alpha1.Setting) (managed.ExternalCreation, error) {
 	cr.SetConditions(xpv2.Creating())
-	if err := e.set(ctx, cr); err != nil {
+	if err := e.set(ctx, cr, true); err != nil {
 		return managed.ExternalCreation{}, err
 	}
 	meta.SetExternalName(cr, cr.Spec.ForProvider.Object)
 	return managed.ExternalCreation{}, nil
 }
 
-// Update sets the properties that differ.
+// Update sets the properties that differ. It never creates an object: the
+// management policies may allow Update alone.
 func (e *external) Update(ctx context.Context, cr *v1alpha1.Setting) (managed.ExternalUpdate, error) {
-	return managed.ExternalUpdate{}, e.set(ctx, cr)
+	return managed.ExternalUpdate{}, e.set(ctx, cr, false)
 }
 
-// Delete changes nothing: a singleton cannot be deleted, so it keeps the
-// values it has.
+// Delete changes nothing. A singleton cannot be deleted, and removing a keyed
+// object can lose data, a domain or a listener in use, so the server keeps it
+// with the values it has.
 func (e *external) Delete(context.Context, *v1alpha1.Setting) (managed.ExternalDelete, error) {
 	return managed.ExternalDelete{}, nil
 }
@@ -246,18 +312,54 @@ var writes = make(chan struct{}, 1)
 // The managed reconciler puts the stored status back after Create, so set
 // saves a mark it cleared itself; otherwise the next reconcile would reload
 // again. Should that save fail, the cost is that one extra reload.
-func (e *external) set(ctx context.Context, cr *v1alpha1.Setting) error {
+func (e *external) set(ctx context.Context, cr *v1alpha1.Setting, create bool) error {
 	select {
 	case writes <- struct{}{}:
 	case <-ctx.Done():
 		return errors.Wrapf(ctx.Err(), errWait, cr.Spec.ForProvider.Object)
 	}
 	defer func() { <-writes }()
-	return e.write(ctx, cr)
+	return e.write(ctx, cr, create)
+}
+
+// change is one write to the server.
+type change func(ctx context.Context) error
+
+// whenCreated returns the properties of an object made from match and want.
+// The value wins where both name a property.
+func whenCreated(match, want map[string]any) map[string]any {
+	properties := maps.Clone(match)
+	maps.Copy(properties, want)
+	return properties
+}
+
+// changes returns the write that makes live match want, or nil if it does. A
+// missing object is created only if create is set.
+func (e *external) changes(p v1alpha1.SettingParameters, want map[string]any, live *found, create bool) (change, error) {
+	if live == nil {
+		if !create {
+			return nil, errors.Errorf(errMissing, p.Object)
+		}
+		match, err := matching(p.Match)
+		if err != nil {
+			return nil, err
+		}
+		properties := whenCreated(match, want)
+		return func(ctx context.Context) error { return e.client.CreateObject(ctx, p.Object, properties) }, nil
+	}
+	differs := differing(want, live.properties)
+	if len(differs) == 0 {
+		return nil, nil
+	}
+	update := make(map[string]any, len(differs))
+	for _, k := range differs {
+		update[k] = merge(k, want[k], live.properties[k])
+	}
+	return func(ctx context.Context) error { return e.client.UpdateObject(ctx, p.Object, live.id, update) }, nil
 }
 
 // write is set's work, done while it holds the writes lock.
-func (e *external) write(ctx context.Context, cr *v1alpha1.Setting) error {
+func (e *external) write(ctx context.Context, cr *v1alpha1.Setting, create bool) error {
 	p := cr.Spec.ForProvider
 	stored := cr.Status.AtProvider.ReloadPending
 	defer func() {
@@ -269,11 +371,11 @@ func (e *external) write(ctx context.Context, cr *v1alpha1.Setting) error {
 	if err != nil {
 		return errors.Join(err, e.reload(ctx, cr))
 	}
-	if differs := differing(want, live); len(differs) > 0 {
-		update := make(map[string]any, len(differs))
-		for _, k := range differs {
-			update[k] = merge(k, want[k], live[k])
-		}
+	send, err := e.changes(p, want, live, create)
+	if err != nil {
+		return errors.Join(err, e.reload(ctx, cr))
+	}
+	if send != nil {
 		owed := cr.Status.AtProvider.ReloadPending
 		cr.Status.AtProvider.ReloadPending = true
 		if err := e.save(ctx, cr); err != nil {
@@ -284,7 +386,7 @@ func (e *external) write(ctx context.Context, cr *v1alpha1.Setting) error {
 			return errors.Wrapf(err, errSave, p.Object)
 		}
 		stored = true
-		if err := e.client.UpdateSingleton(ctx, p.Object, update); err != nil {
+		if err := send(ctx); err != nil {
 			return e.failedUpdate(ctx, cr, err, owed)
 		}
 	}
@@ -309,7 +411,7 @@ func leavingTime(ctx context.Context, owed bool) (context.Context, context.Cance
 }
 
 // readLeavingTime is read, cut short while a reload is owed.
-func (e *external) readLeavingTime(ctx context.Context, cr *v1alpha1.Setting) (want, live map[string]any, err error) {
+func (e *external) readLeavingTime(ctx context.Context, cr *v1alpha1.Setting) (want map[string]any, live *found, err error) {
 	ctx, cancel := leavingTime(ctx, cr.Status.AtProvider.ReloadPending)
 	defer cancel()
 	return e.read(ctx, cr)
@@ -395,6 +497,16 @@ func desired(v apiextensionsv1.JSON) (map[string]any, error) {
 		}
 	}
 	return want, nil
+}
+
+// matching decodes the spec's match, which must name at least one property:
+// an empty one would match every object.
+func matching(v *apiextensionsv1.JSON) (map[string]any, error) {
+	match, err := desired(*v)
+	if err != nil || len(match) == 0 {
+		return nil, errors.New(errMatch)
+	}
+	return match, nil
 }
 
 // decode decodes one JSON value and keeps each number's digits, which a

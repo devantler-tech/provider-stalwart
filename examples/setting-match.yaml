@@ -1,0 +1,26 @@
+---
+# Manages two properties of one object of a type that has several: the listener
+# whose name is imaps. The provider finds it by match each time, so the ID the
+# server gave it appears nowhere. Its other properties are not managed.
+#
+# If no listener matches, it is created from match and value together, unless
+# managementPolicies leaves out Create. If several match, nothing is written.
+# Deleting this resource does not delete the listener.
+apiVersion: stalwart.m.crossplane.io/v1alpha1
+kind: Setting
+metadata:
+  name: listener-imaps
+  namespace: mail
+  annotations:
+    crossplane.io/external-name: NetworkListener
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  forProvider:
+    object: NetworkListener
+    match:
+      name: imaps
+    value:
+      useTls: true
+      # A set: true for each member. The whole set is managed.
+      bind:
+        "0.0.0.0:993": true

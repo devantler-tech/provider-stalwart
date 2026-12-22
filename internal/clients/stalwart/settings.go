@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 )
 
 // SingletonID is the ID of every singleton object, such as x:Http.
@@ -17,6 +18,9 @@ const SingletonID = "singleton"
 
 // reloadID names the one action a reload creates.
 const reloadID = "reload"
+
+// createID names the one object a create request makes.
+const createID = "new"
 
 // objectPattern is what an object type may look like: x:<Type>/get must not
 // become another method.
@@ -62,9 +66,96 @@ func acknowledges(ack json.RawMessage) bool {
 	return string(ack) == "null" || bytes.HasPrefix(ack, []byte("{"))
 }
 
-// UpdateSingleton sets the given properties of the singleton object of type
-// object. Each value replaces the property's whole value.
-func (c *Client) UpdateSingleton(ctx context.Context, object string, properties map[string]any) error {
+// maxObjects is how many objects of one type the client lists. A keyed type of
+// server settings has a handful, so a type with more is refused rather than
+// read in part: an object it left out would look missing.
+const maxObjects = 100
+
+// ListObjects returns every object of type object, such as NetworkListener,
+// by its ID, with its properties as the server stores them.
+func (c *Client) ListObjects(ctx context.Context, object string) (map[string]map[string]json.RawMessage, error) {
+	if err := CheckObject(object); err != nil {
+		return nil, err
+	}
+	var found struct {
+		IDs   []string `json:"ids"`
+		Total *int     `json:"total"`
+	}
+	query := map[string]any{"limit": maxObjects, "calculateTotal": true}
+	if err := c.call(ctx, "x:"+object+"/query", query, &found); err != nil {
+		return nil, err
+	}
+	if found.Total == nil || *found.Total != len(found.IDs) {
+		return nil, fmt.Errorf("the Stalwart management API did not list every %s", object)
+	}
+	if len(found.IDs) == 0 {
+		return map[string]map[string]json.RawMessage{}, nil
+	}
+	return c.getObjects(ctx, object, found.IDs)
+}
+
+// getObjects returns the objects of type object with these IDs, by ID.
+func (c *Client) getObjects(ctx context.Context, object string, ids []string) (map[string]map[string]json.RawMessage, error) {
+	var out struct {
+		List []map[string]json.RawMessage `json:"list"`
+	}
+	if err := c.call(ctx, "x:"+object+"/get", map[string]any{"ids": ids}, &out); err != nil {
+		return nil, err
+	}
+	objects := make(map[string]map[string]json.RawMessage, len(ids))
+	for _, o := range out.List {
+		var id string
+		if json.Unmarshal(o["id"], &id) != nil || !slices.Contains(ids, id) {
+			return nil, fmt.Errorf("the Stalwart management API answered with another %s", object)
+		}
+		delete(o, "id")
+		objects[id] = o
+	}
+	// An object removed between the two calls is missing here too. The next
+	// reconcile lists again.
+	if len(objects) != len(ids) {
+		return nil, fmt.Errorf("the Stalwart management API did not return every %s", object)
+	}
+	return objects, nil
+}
+
+// CreateObject creates an object of type object with the given properties.
+func (c *Client) CreateObject(ctx context.Context, object string, properties map[string]any) error {
+	if err := CheckObject(object); err != nil {
+		return err
+	}
+	var out struct {
+		Created    map[string]json.RawMessage `json:"created"`
+		NotCreated map[string]json.RawMessage `json:"notCreated"`
+	}
+	args := map[string]any{"create": map[string]any{createID: properties}}
+	if err := c.call(ctx, "x:"+object+"/set", args, &out); err != nil {
+		return err
+	}
+	e, refused := out.NotCreated[createID]
+	confirmed := hasID(out.Created[createID])
+	switch {
+	case refused && !confirmed:
+		return setError(e)
+	case confirmed && !refused:
+		return nil
+	}
+	return &AnswerError{Reason: fmt.Sprintf("the Stalwart management API did not confirm the creation of %s", object)}
+}
+
+// hasID reports whether created, an entry of a /set answer, has an ID: an
+// entry without one confirms nothing.
+func hasID(created json.RawMessage) bool {
+	var o struct {
+		ID string `json:"id"`
+	}
+	return json.Unmarshal(created, &o) == nil && o.ID != ""
+}
+
+// UpdateObject sets the given properties of the object of type object with
+// this ID, SingletonID for a singleton. Each value replaces the property's
+// whole value.
+func (c *Client) UpdateObject(ctx context.Context, object, id string, properties map[string]any) error {
 	if err := CheckObject(object); err != nil {
 		return err
 	}
@@ -75,12 +166,12 @@ func (c *Client) UpdateSingleton(ctx context.Context, object string, properties 
 		Updated    map[string]json.RawMessage `json:"updated"`
 		NotUpdated map[string]json.RawMessage `json:"notUpdated"`
 	}
-	args := map[string]any{"update": map[string]any{SingletonID: properties}}
+	args := map[string]any{"update": map[string]any{id: properties}}
 	if err := c.call(ctx, "x:"+object+"/set", args, &out); err != nil {
 		return err
 	}
-	e, refused := out.NotUpdated[SingletonID]
-	ack, updated := out.Updated[SingletonID]
+	e, refused := out.NotUpdated[id]
+	ack, updated := out.Updated[id]
 	switch {
 	case refused && !updated:
 		return setError(e)
@@ -109,11 +200,7 @@ func (c *Client) ReloadSettings(ctx context.Context) error {
 	if e, ok := out.NotCreated[reloadID]; ok {
 		return setError(e)
 	}
-	// A created action has an id: an entry without one confirms nothing.
-	var created struct {
-		ID string `json:"id"`
-	}
-	if json.Unmarshal(out.Created[reloadID], &created) != nil || created.ID == "" {
+	if !hasID(out.Created[reloadID]) {
 		return &AnswerError{Reason: "the Stalwart management API did not confirm the settings reload"}
 	}
 	return nil
