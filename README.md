@@ -223,7 +223,9 @@ so they never undo each other's change, as long as `Setting`s that share a prope
 A `Setting` that sets another `@type` replaces the whole value at that level, the property or the
 nested object, the other `Setting`'s keys in it included, so give a variant and the keys that
 depend on it to one `Setting`. An array is always written whole, with everything inside it, so
-give each array to one `Setting` too. The provider cannot hold off other writers, such
+give each array to one `Setting` too, and each expression's `match` object: its branches are
+written whole, so two `Setting`s that each set some branches undo each other. The provider cannot
+hold off other writers, such
 as the web administration: a change another writer makes to an unmanaged key of a managed
 property, between the provider's read and its write, can be lost.
 

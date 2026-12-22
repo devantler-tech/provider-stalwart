@@ -725,21 +725,21 @@ func TestAReadThatStallsLeavesTimeForAnOwedReload(t *testing.T) {
 
 func TestAnExpressionsBranchesAreComparedAndReplacedWhole(t *testing.T) {
 	branch := map[string]any{"if": "true", "then": "true"}
-	live := map[string]any{"expn": map[string]any{"else": "false", "match": map[string]any{"0": branch}, "native": true}}
+	live := map[string]any{"route": map[string]any{"else": "false", "match": map[string]any{"0": branch}, "native": true}}
 	for name, match := range map[string]map[string]any{
 		"no branch":      {},
 		"another branch": {"1": branch},
 	} {
-		want := map[string]any{"expn": map[string]any{"else": "false", "match": match}}
-		if d := differing(want, live); !slices.Equal(d, []string{"expn"}) {
+		want := map[string]any{"route": map[string]any{"else": "false", "match": match}}
+		if d := differing(want, live); !slices.Equal(d, []string{"route"}) {
 			t.Errorf("%s: differing = %v, want the property with the extra live branch", name, d)
 		}
-		got := merge("expn", want["expn"], live["expn"]).(map[string]any)
+		got := merge("route", want["route"], live["route"]).(map[string]any)
 		if !reflect.DeepEqual(got["match"], any(match)) || got["native"] != true {
 			t.Errorf("%s: merge = %v, want the spec's branches whole and the native key kept", name, got)
 		}
 	}
-	same := map[string]any{"expn": map[string]any{"match": map[string]any{"0": branch}}}
+	same := map[string]any{"route": map[string]any{"match": map[string]any{"0": branch}}}
 	if d := differing(same, live); d != nil {
 		t.Errorf("differing = %v, want none: the branches are equal and the other keys are not managed", d)
 	}
