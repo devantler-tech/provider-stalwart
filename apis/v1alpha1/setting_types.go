@@ -16,15 +16,33 @@ var (
 	_ resource.ManagedList = &SettingList{}
 )
 
+// A MatchValue is the text a property must have for an object to match.
+// +kubebuilder:validation:MaxLength=1024
+type MatchValue string
+
 // SettingParameters are the configurable fields of a Setting.
+// +kubebuilder:validation:XValidation:rule="has(self.match) == has(oldSelf.match) && (!has(self.match) || self.match == oldSelf.match)",message="spec.forProvider.match is immutable"
 type SettingParameters struct {
-	// Object is the type of a singleton management object of the server,
-	// such as Http or Authentication: the <Type> of x:<Type>. Immutable.
+	// Object is the type of a management object of the server, such as Http
+	// or NetworkListener: the <Type> of x:<Type>. Immutable.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=64
 	// +kubebuilder:validation:Pattern=`^[A-Z][A-Za-z0-9]{0,63}$`
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec.forProvider.object is immutable"
 	Object string `json:"object"`
+
+	// Match picks one object of a type that has several, such as
+	// {"name": "imaps"} for a NetworkListener: the one whose properties have
+	// exactly these texts. Leave it out for a singleton. The
+	// provider looks for the object each time and never records the
+	// server's ID. If none matches, the object is created from match and
+	// value together, when the management policies allow Create. If several
+	// match, nothing is written. Deleting a Setting never deletes the object.
+	// Immutable.
+	// +optional
+	// +kubebuilder:validation:MinProperties=1
+	// +kubebuilder:validation:MaxProperties=8
+	Match map[string]MatchValue `json:"match,omitempty"`
 
 	// Value holds the properties to manage, as the management API takes
 	// them. Properties it leaves out are not managed. An object value is
@@ -51,9 +69,9 @@ type SettingObservation struct {
 	// object until a reload of the server's settings succeeds: until then
 	// the server may still serve its old settings. While it is true, the
 	// Setting is not up to date, and the provider reloads again as long as
-	// the management policies let it write: Update, or for a Setting
-	// without an external name also Create. An Observe-only Setting keeps
-	// the mark but never reloads.
+	// the management policies let it write: Update, or for a Setting with
+	// match or without an external name also Create. An Observe-only
+	// Setting keeps the mark but never reloads.
 	ReloadPending bool `json:"reloadPending,omitempty"`
 }
 
@@ -78,11 +96,12 @@ type SettingStatus struct {
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Namespaced,categories={crossplane,managed,stalwart}
 
-// A Setting is some of the properties of one singleton management object
-// of a Stalwart server, such as Http. Every server always has every
-// singleton, so creating a Setting sets the properties and records the
-// object type as the external name. Deleting it changes nothing on the
-// server: a singleton cannot be deleted, so it keeps its last values.
+// A Setting is some of the properties of one management object of a Stalwart
+// server: a singleton, such as Http, or the one object of another type that
+// match picks. Creating a Setting sets the properties, after creating the
+// object if none matches, and records the object type as the external name.
+// Deleting it changes nothing on the server: the object keeps its last
+// values.
 type Setting struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`

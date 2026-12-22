@@ -43,7 +43,21 @@ const (
 	diffPending     = "a reload of the server's settings is pending"
 	errPath         = "spec.forProvider.value: a property name must not contain /: set a nested key inside its property's object"
 	errValue        = "spec.forProvider.value must be a JSON object of properties, without id"
+	errMatch        = "spec.forProvider.match must name at least one property, without id or a name with /"
+	errMany         = "more than one %s has the properties of spec.forProvider.match, so nothing was compared or written"
+	errMissing      = "no %s has the properties of spec.forProvider.match"
+	errFull         = "no %s has the properties of spec.forProvider.match, and the server has %d, the most the provider can manage"
+	errConflict     = "spec.forProvider.value changes a property that spec.forProvider.match names: the object would no longer match"
 )
+
+// errNoUpdate refuses to change a keyed object without permission.
+var errNoUpdate = errors.New("the object that spec.forProvider.match names exists and differs, and spec.managementPolicies does not allow Update, so nothing was written or reloaded")
+
+// maxManaged is how many objects a type may hold before the provider creates
+// no more. It is well below stalwart.MaxObjects, past which no Setting of the
+// type can be checked, so that creates still running when their requests
+// failed do not reach that.
+const maxManaged = stalwart.MaxObjects / 2
 
 // variantKey names the variant of an object value: values of different
 // variants are never merged.
@@ -94,7 +108,8 @@ type external struct {
 // Every server always has every singleton, so the object is reported
 // missing only until Create has recorded the object type as the external
 // name, and while the Setting is being deleted: Delete changes nothing on
-// the server, so there is nothing to wait for.
+// the server, so there is nothing to wait for. A keyed object is also missing
+// when nothing matches.
 func (e *external) Observe(ctx context.Context, cr *v1alpha1.Setting) (managed.ExternalObservation, error) {
 	if meta.WasDeleted(cr) {
 		return managed.ExternalObservation{}, nil
@@ -109,17 +124,17 @@ func (e *external) Observe(ctx context.Context, cr *v1alpha1.Setting) (managed.E
 	// the reload. The status keeps the differences last observed.
 	pending := cr.Status.AtProvider.ReloadPending
 	if pending && mayWrite(cr) {
-		if meta.GetExternalName(cr) == "" {
-			return managed.ExternalObservation{}, nil
-		}
-		cr.SetConditions(xpv2.Available())
-		return managed.ExternalObservation{ResourceExists: true, Diff: diffPending}, nil
+		return owing(cr), nil
 	}
 	want, live, err := e.check(ctx, cr)
 	if err != nil {
 		return managed.ExternalObservation{}, err
 	}
-	differs := differing(want, live)
+	if live == nil {
+		cr.Status.AtProvider = v1alpha1.SettingObservation{ReloadPending: pending}
+		return managed.ExternalObservation{}, nil
+	}
+	differs := differing(want, live.properties)
 	cr.Status.AtProvider = v1alpha1.SettingObservation{Differs: differs, ReloadPending: pending}
 	if meta.GetExternalName(cr) == "" {
 		return managed.ExternalObservation{}, nil
@@ -129,12 +144,32 @@ func (e *external) Observe(ctx context.Context, cr *v1alpha1.Setting) (managed.E
 		ResourceExists:   true,
 		ResourceUpToDate: len(differs) == 0 && !pending,
 		Diff:             diff(differs, pending),
-	}, nil
+	}, held(cr, differs)
+}
+
+// held is the error for a keyed object that differs under policies that let
+// the Setting create it but not correct it: nothing else would report that.
+func held(cr *v1alpha1.Setting, differs []string) error {
+	if cr.Spec.ForProvider.Match == nil || len(differs) == 0 ||
+		allowed(cr, xpv2.ManagementActionUpdate) || !allowed(cr, xpv2.ManagementActionCreate) {
+		return nil
+	}
+	return errNoUpdate
+}
+
+// owing is what Observe reports so that the reconciler calls the method that
+// sends the reload cr owes. It calls Create only for a missing resource.
+func owing(cr *v1alpha1.Setting) managed.ExternalObservation {
+	if meta.GetExternalName(cr) == "" || !allowed(cr, xpv2.ManagementActionUpdate) {
+		return managed.ExternalObservation{}
+	}
+	cr.SetConditions(xpv2.Available())
+	return managed.ExternalObservation{ResourceExists: true, Diff: diffPending}
 }
 
 // check is read, one Setting at a time. A caller whose context ends while it
 // waits returns at once: nothing was sent, and the next poll checks again.
-func (e *external) check(ctx context.Context, cr *v1alpha1.Setting) (want, live map[string]any, err error) {
+func (e *external) check(ctx context.Context, cr *v1alpha1.Setting) (want map[string]any, live *found, err error) {
 	select {
 	case reads <- struct{}{}:
 	case <-ctx.Done():
@@ -158,30 +193,89 @@ func diff(differs []string, pending bool) string {
 	return strings.Join(out, "; ")
 }
 
-// read returns the desired and the live properties.
-func (e *external) read(ctx context.Context, cr *v1alpha1.Setting) (want, live map[string]any, err error) {
+// found is the live object a Setting manages.
+type found struct {
+	id         string
+	properties map[string]any
+}
+
+// read returns the desired properties and the live object, which is nil when
+// no object matches the spec's match. A singleton always exists.
+func (e *external) read(ctx context.Context, cr *v1alpha1.Setting) (want map[string]any, live *found, err error) {
 	p := cr.Spec.ForProvider
 	if want, err = desired(p.Value); err != nil {
 		return nil, nil, err
+	}
+	if p.Match != nil {
+		live, err = e.find(ctx, p, want)
+		return want, live, err
 	}
 	raw, err := e.client.GetSingleton(ctx, p.Object)
 	if err != nil {
 		return nil, nil, errors.Wrapf(err, errGet, p.Object)
 	}
-	live = make(map[string]any, len(raw))
+	properties, err := decoded(raw, p.Object)
+	if err != nil {
+		return nil, nil, err
+	}
+	return want, &found{id: stalwart.SingletonID, properties: properties}, nil
+}
+
+// find returns the one object that has the properties of the spec's match, or
+// nil if there is none. Two are an error: the provider cannot tell which one
+// the spec means. It looks on every read, so the ID the server gave the
+// object is never stored and a rebuilt server needs no change to the spec.
+//
+// A value that changes what match names is refused before anything is read: the
+// object would stop matching, and the next reconcile would create another.
+func (e *external) find(ctx context.Context, p v1alpha1.SettingParameters, want map[string]any) (*found, error) {
+	match, err := matching(p.Match)
+	if err != nil {
+		return nil, err
+	}
+	if len(differing(match, whenCreated(match, want))) != 0 {
+		return nil, errors.New(errConflict)
+	}
+	objects, err := e.client.ListObjects(ctx, p.Object)
+	if err != nil {
+		return nil, errors.Wrapf(err, errGet, p.Object)
+	}
+	var live *found
+	for id, raw := range objects {
+		properties, err := decoded(raw, p.Object)
+		if err != nil {
+			return nil, err
+		}
+		if len(differing(match, properties)) != 0 {
+			continue
+		}
+		if live != nil {
+			return nil, errors.Errorf(errMany, p.Object)
+		}
+		live = &found{id: id, properties: properties}
+	}
+	if live == nil && len(objects) >= maxManaged {
+		return nil, errors.Errorf(errFull, p.Object, maxManaged)
+	}
+	return live, nil
+}
+
+// decoded decodes the properties of an object of the server.
+func decoded(raw map[string]json.RawMessage, object string) (map[string]any, error) {
+	properties := make(map[string]any, len(raw))
 	for k, v := range raw {
 		var x any
 		if decode(v, &x) != nil {
-			return nil, nil, errors.Errorf(errLive, p.Object)
+			return nil, errors.Errorf(errLive, object)
 		}
-		live[k] = x
+		properties[k] = x
 	}
-	return want, live, nil
+	return properties, nil
 }
 
-// Create sets the properties that differ, if any, and records the object
-// type as the external name. Adopting a singleton that already has every
-// value writes nothing.
+// Create sets the properties that differ, if any, or creates the object when
+// none matches, and records the object type as the external name. Adopting an
+// object that already has every value writes nothing.
 func (e *external) Create(ctx context.Context, cr *v1alpha1.Setting) (managed.ExternalCreation, error) {
 	cr.SetConditions(xpv2.Creating())
 	if err := e.set(ctx, cr); err != nil {
@@ -191,13 +285,16 @@ func (e *external) Create(ctx context.Context, cr *v1alpha1.Setting) (managed.Ex
 	return managed.ExternalCreation{}, nil
 }
 
-// Update sets the properties that differ.
+// Update sets the properties that differ. It also makes a keyed object that is
+// gone, if the management policies allow Create: while a reload is owed,
+// Observe reports the object without looking for it.
 func (e *external) Update(ctx context.Context, cr *v1alpha1.Setting) (managed.ExternalUpdate, error) {
 	return managed.ExternalUpdate{}, e.set(ctx, cr)
 }
 
-// Delete changes nothing: a singleton cannot be deleted, so it keeps the
-// values it has.
+// Delete changes nothing. A singleton cannot be deleted, and removing a keyed
+// object can lose data, a domain or a listener in use, so the server keeps it
+// with the values it has.
 func (e *external) Delete(context.Context, *v1alpha1.Setting) (managed.ExternalDelete, error) {
 	return managed.ExternalDelete{}, nil
 }
@@ -238,7 +335,7 @@ var writes = make(chan struct{}, 1)
 // new write, so a change the spec has since withdrawn, by writing the old
 // value, is never activated on its own. Removing the property writes nothing,
 // so the owed reload then activates the stored change. It is sent anyway
-// when the value cannot be read or compared, or when the server answers the
+// when a singleton cannot be read or compared, or when the server answers the
 // new write with an error: a refusal of the object (a SetError) stored
 // nothing, so it leaves only the earlier reload owed; after any other answer
 // the server may have stored the write, so the mark stays (failedUpdate).
@@ -256,6 +353,58 @@ func (e *external) set(ctx context.Context, cr *v1alpha1.Setting) error {
 	return e.write(ctx, cr)
 }
 
+// change is one write to the server.
+type change func(ctx context.Context) error
+
+// whenCreated returns the properties of an object made from match and want.
+func whenCreated(match, want map[string]any) map[string]any {
+	properties := maps.Clone(match)
+	maps.Copy(properties, want)
+	return properties
+}
+
+// changes returns the write that makes live match want, or nil if it does. A
+// missing object is created only if the management policies allow Create.
+//
+// A keyed object that exists and differs is not changed when the management
+// policies leave out Update, though Create may have been called for it: it
+// appeared after Observe looked, the Setting is new, or a reload is owed.
+func (e *external) changes(cr *v1alpha1.Setting, want map[string]any, live *found) (change, error) {
+	p := cr.Spec.ForProvider
+	if live == nil {
+		if !allowed(cr, xpv2.ManagementActionCreate) {
+			return nil, errors.Errorf(errMissing, p.Object)
+		}
+		match, err := matching(p.Match)
+		if err != nil {
+			return nil, err
+		}
+		properties := whenCreated(match, want)
+		return func(ctx context.Context) error { return e.client.CreateObject(ctx, p.Object, properties) }, nil
+	}
+	differs := differing(want, live.properties)
+	if len(differs) == 0 {
+		return nil, nil
+	}
+	if p.Match != nil && !allowed(cr, xpv2.ManagementActionUpdate) {
+		return nil, errNoUpdate
+	}
+	update := make(map[string]any, len(differs))
+	for _, k := range differs {
+		update[k] = merge(k, want[k], live.properties[k])
+	}
+	return func(ctx context.Context) error { return e.client.UpdateObject(ctx, p.Object, live.id, update) }, nil
+}
+
+// plan reads the object again and returns the write it needs, or nil.
+func (e *external) plan(ctx context.Context, cr *v1alpha1.Setting) (change, error) {
+	want, live, err := e.readLeavingTime(ctx, cr)
+	if err != nil {
+		return nil, err
+	}
+	return e.changes(cr, want, live)
+}
+
 // write is set's work, done while it holds the writes lock.
 func (e *external) write(ctx context.Context, cr *v1alpha1.Setting) error {
 	p := cr.Spec.ForProvider
@@ -265,15 +414,17 @@ func (e *external) write(ctx context.Context, cr *v1alpha1.Setting) error {
 			_ = e.save(ctx, cr)
 		}
 	}()
-	want, live, err := e.readLeavingTime(ctx, cr)
+	send, err := e.plan(ctx, cr)
+	if err != nil && p.Match != nil {
+		// It is not known that the stored object is the one the spec
+		// describes, so a reload could activate values the spec no longer
+		// has. An owed reload waits until the object is found and right.
+		return err
+	}
 	if err != nil {
 		return errors.Join(err, e.reload(ctx, cr))
 	}
-	if differs := differing(want, live); len(differs) > 0 {
-		update := make(map[string]any, len(differs))
-		for _, k := range differs {
-			update[k] = merge(k, want[k], live[k])
-		}
+	if send != nil {
 		owed := cr.Status.AtProvider.ReloadPending
 		cr.Status.AtProvider.ReloadPending = true
 		if err := e.save(ctx, cr); err != nil {
@@ -284,7 +435,7 @@ func (e *external) write(ctx context.Context, cr *v1alpha1.Setting) error {
 			return errors.Wrapf(err, errSave, p.Object)
 		}
 		stored = true
-		if err := e.client.UpdateSingleton(ctx, p.Object, update); err != nil {
+		if err := send(ctx); err != nil {
 			return e.failedUpdate(ctx, cr, err, owed)
 		}
 	}
@@ -309,7 +460,7 @@ func leavingTime(ctx context.Context, owed bool) (context.Context, context.Cance
 }
 
 // readLeavingTime is read, cut short while a reload is owed.
-func (e *external) readLeavingTime(ctx context.Context, cr *v1alpha1.Setting) (want, live map[string]any, err error) {
+func (e *external) readLeavingTime(ctx context.Context, cr *v1alpha1.Setting) (want map[string]any, live *found, err error) {
 	ctx, cancel := leavingTime(ctx, cr.Status.AtProvider.ReloadPending)
 	defer cancel()
 	return e.read(ctx, cr)
@@ -319,13 +470,21 @@ func (e *external) readLeavingTime(ctx context.Context, cr *v1alpha1.Setting) (w
 // sends a reload cr owes. For a Setting with an external name that is Update:
 // the reconciler calls Create only for a missing resource. For one without,
 // it calls Create when the policies allow it and otherwise goes on to Update,
-// so either counts. No policies is the default: all of them.
+// so either counts. Create also counts for a keyed object, which it may have
+// made: Observe then reports it missing, so that Create finishes the reload.
 func mayWrite(cr *v1alpha1.Setting) bool {
-	p := cr.GetManagementPolicies()
-	if len(p) == 0 || slices.Contains(p, xpv2.ManagementActionAll) || slices.Contains(p, xpv2.ManagementActionUpdate) {
+	if allowed(cr, xpv2.ManagementActionUpdate) {
 		return true
 	}
-	return meta.GetExternalName(cr) == "" && slices.Contains(p, xpv2.ManagementActionCreate)
+	creates := meta.GetExternalName(cr) == "" || cr.Spec.ForProvider.Match != nil
+	return creates && allowed(cr, xpv2.ManagementActionCreate)
+}
+
+// allowed reports whether cr's management policies allow action. No policies
+// is the default: all of them.
+func allowed(cr *v1alpha1.Setting, action xpv2.ManagementAction) bool {
+	p := cr.GetManagementPolicies()
+	return len(p) == 0 || slices.Contains(p, xpv2.ManagementActionAll) || slices.Contains(p, action)
 }
 
 // reload sends the reload the mark says is owed, if any, and clears the mark.
@@ -395,6 +554,22 @@ func desired(v apiextensionsv1.JSON) (map[string]any, error) {
 		}
 	}
 	return want, nil
+}
+
+// matching checks and converts the spec's match, which must name at least one property:
+// an empty one would match every object.
+func matching(m map[string]v1alpha1.MatchValue) (map[string]any, error) {
+	match := make(map[string]any, len(m))
+	for k, v := range m {
+		if k == "id" || strings.Contains(k, "/") {
+			return nil, errors.New(errMatch)
+		}
+		match[k] = string(v)
+	}
+	if len(match) == 0 {
+		return nil, errors.New(errMatch)
+	}
+	return match, nil
 }
 
 // decode decodes one JSON value and keeps each number's digits, which a

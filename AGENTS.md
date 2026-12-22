@@ -10,13 +10,13 @@ discipline); the rules below are what's **specific to this repo**.
 
 A native [Crossplane](https://crossplane.io) provider for the settings of a
 [Stalwart](https://stalw.art) 1.x mail server. It manages one namespaced kind in the API group
-`stalwart.m.crossplane.io`, version `v1alpha1`: `Setting`, the chosen properties of one singleton
-settings object, so a GitOps repository can declare them instead of a script that applies them when
-the server starts. It is hand-written Go on
+`stalwart.m.crossplane.io`, version `v1alpha1`: `Setting`, the chosen properties of one settings
+object, a singleton or the one that `spec.forProvider.match` picks, so a GitOps repository can
+declare them instead of a script that applies them when the server starts. It is hand-written Go on
 [crossplane-runtime](https://github.com/crossplane/crossplane-runtime) v2, adapted from
 `devantler-tech/provider-cloudflare`: no Upjet and no Terraform. It calls Stalwart's JMAP management
-API (`POST /jmap`, capability `urn:stalwart:jmap`, methods `x:<Object>/get|set`) with a small client
-of its own; no Stalwart SDK exists in Go.
+API (`POST /jmap`, capability `urn:stalwart:jmap`, methods `x:<Object>/query|get|set`) with a small
+client of its own; no Stalwart SDK exists in Go.
 
 ## Repository layout
 
@@ -110,8 +110,14 @@ defaults to off, so no informer brings other Secrets into its memory.
   what the old server stores is safe to activate (a mark is saved before the write, so it does not
   prove one), and delete configs and `Setting`s with `--wait=false`, since only the running
   provider removes their finalizers.
+- **`match` finds an object by its properties, never by ID.** `find` lists the type on every read, so
+  the server's ID is never stored. No match is a missing object, made only if the policies allow `Create`; two
+  matches, an incomplete list, or a value that would break the match are errors, and nothing is
+  written. `match` holds only text: a CEL rule cannot tell that the keys of a free-form object
+  changed. It is immutable, or a write to one object could be left waiting for its reload while
+  the `Setting` moves on to another. `match_test.go` guards it.
 - **Delete changes nothing in Stalwart, and deletion never waits on it.** A singleton cannot be
-  deleted. The `Setting` connector leaves `Deletes` false, so a resource being deleted gets a client
+  deleted, and deleting a keyed object can lose data. The `Setting` connector leaves `Deletes` false, so a resource being deleted gets a client
   that reports it gone without calling Stalwart, and the finalizer comes off even when the server or
   the key is gone. `TestDeleteWithoutCredentials` and `TestDeleteNeverCallsTheServer` guard it.
 - **Only spec-set properties are compared and sent.** An object value is compared by the keys it sets,
@@ -150,7 +156,12 @@ defaults to off, so no informer brings other Secrets into its memory.
     it still reads, lists the differing properties and reports a read error. For a `Setting` with an
     external name that method is `Update`: the managed reconciler calls `Create` only for a missing
     resource. For one without, it calls `Create` when allowed and otherwise goes on to `Update`, so
-    either counts.
+    either counts. `Create` also counts with `match`, since it may have made the object: `Observe`
+    then reports it missing, and `Create` sends the reload
+    (`TestCreateAloneFinishesItsReload`). Without `Update` it changes no object that exists, and if
+    that object differs it sends no reload either, which would activate values the spec has
+    withdrawn (`TestCreateAloneNeverChangesAnExistingObject`). For the same reason a keyed object
+    that cannot be found or read keeps its reload owed (`TestAnUnclearMatchWritesNothing`).
   - After `Create`, the managed reconciler saves the create annotations and, on a conflict, loads
     the newer object and marks it `Synced` at its generation, though `Create` applied the previous
     one. The status the provider saved can then read as up to date for a spec it has not applied,
@@ -219,8 +230,7 @@ defaults to off, so no informer brings other Secrets into its memory.
 - **Management policies are always enforced.** `cmd/provider` enables the feature with no flag to
   turn it off: without it the managed reconciler ignores the policies and writes even for an
   Observe-only `Setting`.
-- **The annotation says a singleton is managed.** A `Setting` is never created, so with `[Observe]`
-  and no external name, `Observe` reads the live values but reports that the object does not exist;
+- **The annotation says the object is managed.** With `[Observe]` and no external name, `Observe` reads the live values but reports that the object does not exist;
   an external name other than the object type is an error. `TestObserveBeforeCreateReportsTheObjectMissing`
   and `TestRefusals` guard it.
 
@@ -232,6 +242,8 @@ is mirrored by `stalwarttest`:
 - A singleton's id is `singleton`. `x:<Object>/get` with `ids: ["singleton"]` returns it in `list`;
   `x:<Object>/set` with `update: {singleton: {...}}` sets the properties given and leaves the others,
   and reports `updated` or `notUpdated` with a `SetError` (`type`, `properties`, `description`).
+- `x:<Object>/query` with `limit` and `calculateTotal` returns the `ids` and `total` of a keyed type,
+  and `x:<Object>/get` takes those IDs.
 - An update is a JMAP patch: each property it names gets the whole value sent, so a nested object
   sent alone would drop the keys it leaves out. The provider merges onto the live value when the
   `@type`, which picks a variant, is the same, and the fake replaces each property it is sent whole.

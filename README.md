@@ -10,12 +10,12 @@ It is a native Crossplane *provider*, the plug-in that teaches Crossplane one ex
 talks to Stalwart's JMAP management API (`POST /jmap` with the `urn:stalwart:jmap` capability),
 which Stalwart 1.x uses for all of its configuration, with an API key from a Secret.
 
-| Kind      | Manages                                                                    |
-|-----------|----------------------------------------------------------------------------|
-| `Setting` | the properties you choose of one singleton settings object, such as `Http` |
+| Kind      | Manages                                                                                                                       |
+|-----------|-------------------------------------------------------------------------------------------------------------------------------|
+| `Setting` | the properties you choose of one settings object: a singleton, such as `Http`, or one of several, such as a `NetworkListener` |
 
-It is namespaced, in the API group `stalwart.m.crossplane.io/v1alpha1`. Keyed objects, such as
-domains and accounts, are not managed yet.
+It is namespaced, in the API group `stalwart.m.crossplane.io/v1alpha1`. A value cannot yet refer to
+the ID the server gave another object.
 
 ## Install
 
@@ -121,7 +121,8 @@ the `Setting` does not send the reload.
 ## Use
 
 The examples live in the namespace `mail`, the one the example `ClusterProviderConfig` allows. Start
-from [`setting.yaml`](examples/setting.yaml), which manages two properties of `Http`.
+from [`setting.yaml`](examples/setting.yaml), which manages two properties of `Http`, or
+[`setting-match.yaml`](examples/setting-match.yaml), which manages one listener.
 Create the namespace first if it does not exist yet:
 
 ```sh
@@ -130,14 +131,43 @@ kubectl create namespace mail
 
 ### Setting
 
-`object` is the type of a singleton settings object in Stalwart's management API, such as `Http` or
-`Authentication`, and cannot change. `value` is an object of the properties to manage, each exactly
+`object` is the type of a settings object in Stalwart's management API, such as `Http` or
+`NetworkListener`, and cannot change. `value` is an object of the properties to manage, each exactly
 as the management API takes it. Properties it leaves out are not managed and keep their live values.
 A property name must not contain `/`, which the server would read as a path into another property:
 set a nested key inside its property's object instead. Write integers plainly, within the signed
 64-bit range: those keep every digit, so two integers that a floating-point number cannot tell apart
 still differ. Kubernetes itself can round a larger integer, or a number written with an exponent,
 before the provider sees it.
+
+A type such as `NetworkListener` has several objects. `match` picks one: the object whose properties
+have exactly the texts `match` gives. Pick properties that identify it, such as
+`{"name": "imaps"}`, and let no other `Setting` manage those properties: changing one would make this
+`Setting` lose its object or pick another. The provider looks for the object on every reconcile and never records the ID
+the server gave it, so a rebuilt server needs no change to the `Setting`.
+
+- If no object matches, the resource does not exist: `Create` makes it from `match` and `value`
+  merged together, and an Observe-only `Setting` reports it as missing.
+- Changing an object that already exists takes `Update`. A `Setting` that may only create reports an
+  error when the object differs, and writes and reloads nothing, not even a reload it owes. To
+  settle that, allow `Update` or correct the object in Stalwart.
+- `match` cannot change, so a `Setting` never leaves one object half done for another. Make a new
+  `Setting` instead.
+- If several match, or the objects cannot be read, the `Setting` reports an error, and writes and
+  reloads nothing. A reload it owes is sent once it finds its object again.
+- A `value` that changes a property `match` names is refused, since the object would stop matching.
+- The provider refuses a type with more than 200 objects, rather than miss one, and creates none in
+  a type that has 100 or more.
+- If a request to create an object fails on the way, the server may still finish it after the
+  provider has looked again and created another. Where the server does not itself keep the
+  properties in `match` unique, both then match, and the `Setting` reports it: delete one in
+  Stalwart, and then reload the server's settings.
+
+Leave `match` out for a singleton, which every server has.
+
+Before you go back to a provider version without `match`, take write access away from each `Setting`
+that uses it, as described below, and make sure that none owes a reload: an older version ignores
+`match` and could send that reload without checking the object.
 
 A property is compared with its live value at every level of the objects the spec sets: an object
 in the spec matches when every key it sets matches, and a key the server leaves out matches only
@@ -161,8 +191,8 @@ the provider asks the server to reload its settings (`ReloadSettings`), as Stalw
 documentation says an apply should end. Until a reload succeeds,
 `status.atProvider.reloadPending` is `true` and the `Setting` is not up to date, so the provider
 keeps trying to reload, even once the stored values match the spec,
-as long as the management policies let it write (`Update`, or for a `Setting` without an external
-name also `Create`). An Observe-only `Setting` never sends a reload. To take write access away,
+as long as the management policies let it write (`Update`, or for a `Setting` with `match` or
+without an external name also `Create`). An Observe-only `Setting` never sends a reload. To take write access away,
 change the policies first, wait until the `Synced` condition's `observedGeneration` equals the
 `Setting`'s `metadata.generation`, and only then check `reloadPending`. The provider never
 reconciles one `Setting` twice at once, so by then no reconcile that could still write is running.
@@ -172,7 +202,7 @@ owed is sent after the `Setting`'s next change, so once a revert in Git is writt
 reload never serves the change you reverted. A revert means setting the property back to the value
 the server should hold: removing it from `value` writes nothing, so the owed reload activates the
 stored change. If the spec never set that property before, write its old value explicitly. When
-the server refuses the change, or a value cannot be read or compared, the owed reload is sent at
+the server refuses the change, or a singleton cannot be read or compared, the owed reload is sent at
 once, so neither can hold it up; that reload activates what the server stores, a change you have
 reverted included. A change the server refuses, naming why, stores nothing, so it does not make
 the provider reload. Any other error may come after the server stored the change, since Stalwart
@@ -258,8 +288,9 @@ the annotation.
 
 ## Deleting
 
-Deleting a `Setting` changes nothing in Stalwart: the singleton keeps its last values, because a
-singleton cannot be deleted. Its deletion never waits on the server, so it finishes even when the
+Deleting a `Setting` changes nothing in Stalwart: the object keeps its last values. A singleton
+cannot be deleted, and the provider never deletes another object either, because that can lose data:
+delete it in Stalwart yourself. The `Setting`'s deletion never waits on the server, so it finishes even when the
 server, the provider config or the key is gone. To restore a default, set it explicitly in a
 `Setting` whose management policies let it write, and wait until the `Setting` is up to date for
 that change before you take its write access away or delete it: its `Synced` condition is `True`
@@ -279,8 +310,9 @@ after the deletion.
 ## Operate
 
 The provider polls each resource every 5 minutes by default (`--poll`). Observing a `Setting` costs
-one request, to read the singleton. A change costs three more, four in all: it reads the singleton
-again right before writing, updates it, and reloads the settings; before the update and after the
+one request, to read the singleton, or two with `match`, to list the objects and read them. A change
+reads the object again right before writing, updates it, and reloads the settings: four requests in
+all for a singleton and six with `match`; before the update and after the
 reload it also writes the `Setting`'s status to Kubernetes.
 
 Leader election is on by default (`--leader-election`), so only one provider pod writes and reloads
