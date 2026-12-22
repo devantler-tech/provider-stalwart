@@ -147,16 +147,19 @@ the server gave it, so a rebuilt server needs no change to the `Setting`.
 
 - If no object matches, the resource does not exist: `Create` makes it from `match` and `value`
   merged together, and an Observe-only `Setting` reports it as missing.
-- `Create` alone never changes an object that already exists, once the `Setting` has its external
-  name: that takes `Update`.
+- Changing an object that already exists takes `Update`. A `Setting` that may only create reports an
+  error when the object differs, and writes and reloads nothing, not even a reload it owes. To
+  settle that, allow `Update` or correct the object in Stalwart.
+- `match` cannot change, so a `Setting` never leaves one object half done for another. Make a new
+  `Setting` instead.
 - If several match, the `Setting` reports an error and writes nothing.
 - A `value` that changes a property `match` names is refused, since the object would stop matching.
-- The provider refuses a type with more than 100 objects, rather than miss one, and creates none in
-  a type that has 100.
+- The provider refuses a type with more than 200 objects, rather than miss one, and creates none in
+  a type that has 100 or more.
 - If a request to create an object fails on the way, the server may still finish it after the
   provider has looked again and created another. Where the server does not itself keep the
   properties in `match` unique, both then match, and the `Setting` reports it: delete one in
-  Stalwart.
+  Stalwart, and then reload the server's settings.
 
 Leave `match` out for a singleton, which every server has.
 

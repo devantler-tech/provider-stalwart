@@ -337,6 +337,7 @@ func TestValidation(t *testing.T) {
 // TestTransitionRules proves the rules that guard the fields that name the
 // object a managed resource manages.
 func TestTransitionRules(t *testing.T) {
+	const matchImmutable = "spec.forProvider.match is immutable"
 	crds := loadCRDs(t)
 	cases := map[string]struct {
 		old, new string
@@ -350,6 +351,30 @@ func TestTransitionRules(t *testing.T) {
 			old:     `{kind: Setting, spec: {forProvider: {object: Http, value: {}}}}`,
 			new:     `{kind: Setting, spec: {forProvider: {object: Authentication, value: {}}}}`,
 			wantErr: "spec.forProvider.object is immutable",
+		},
+		"SettingMatchKept": {
+			old: `{kind: Setting, spec: {forProvider: {object: Domain, match: {name: a, key: {ip: true}}, value: {}}}}`,
+			new: `{kind: Setting, spec: {forProvider: {object: Domain, match: {key: {ip: true}, name: a}, value: {x: 1}}}}`,
+		},
+		"SettingMatchChanged": {
+			old:     `{kind: Setting, spec: {forProvider: {object: Domain, match: {name: a}, value: {}}}}`,
+			new:     `{kind: Setting, spec: {forProvider: {object: Domain, match: {name: b}, value: {}}}}`,
+			wantErr: matchImmutable,
+		},
+		"SettingNestedMatchChanged": {
+			old:     `{kind: Setting, spec: {forProvider: {object: Domain, match: {key: {ip: true}}, value: {}}}}`,
+			new:     `{kind: Setting, spec: {forProvider: {object: Domain, match: {key: {ip: false}}, value: {}}}}`,
+			wantErr: matchImmutable,
+		},
+		"SettingMatchAdded": {
+			old:     `{kind: Setting, spec: {forProvider: {object: Domain, value: {}}}}`,
+			new:     `{kind: Setting, spec: {forProvider: {object: Domain, match: {name: a}, value: {}}}}`,
+			wantErr: matchImmutable,
+		},
+		"SettingMatchRemoved": {
+			old:     `{kind: Setting, spec: {forProvider: {object: Domain, match: {name: a}, value: {}}}}`,
+			new:     `{kind: Setting, spec: {forProvider: {object: Domain, value: {}}}}`,
+			wantErr: matchImmutable,
 		},
 	}
 	for name, tc := range cases {

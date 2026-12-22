@@ -50,6 +50,15 @@ const (
 	errConflict     = "spec.forProvider.value changes a property that spec.forProvider.match names: the object would no longer match"
 )
 
+// errNoUpdate refuses to change a keyed object without permission.
+var errNoUpdate = errors.New("the object that spec.forProvider.match names exists and differs, and spec.managementPolicies does not allow Update, so nothing was written or reloaded")
+
+// maxManaged is how many objects a type may hold before the provider creates
+// no more. It is well below stalwart.MaxObjects, past which no Setting of the
+// type can be checked, so that creates still running when their requests
+// failed do not reach that.
+const maxManaged = stalwart.MaxObjects / 2
+
 // variantKey names the variant of an object value: values of different
 // variants are never merged.
 const variantKey = "@type"
@@ -235,10 +244,8 @@ func (e *external) find(ctx context.Context, p v1alpha1.SettingParameters, want 
 		}
 		live = &found{id: id, properties: properties}
 	}
-	// One more object would be one the client refuses to list, and then no
-	// Setting of the type could be checked again.
-	if live == nil && len(objects) >= stalwart.MaxObjects {
-		return nil, errors.Errorf(errFull, p.Object, stalwart.MaxObjects)
+	if live == nil && len(objects) >= maxManaged {
+		return nil, errors.Errorf(errFull, p.Object, maxManaged)
 	}
 	return live, nil
 }
@@ -351,15 +358,11 @@ func whenCreated(match, want map[string]any) map[string]any {
 // changes returns the write that makes live match want, or nil if it does. A
 // missing object is created only if create is set.
 //
-// A keyed object that a Setting with an external name finds in Create was not
-// there when Observe looked, or Create was called only to send an owed reload.
-// Nothing is written: changing it takes Update, which the management policies
-// may not allow, and the next reconcile sees whether it differs.
+// A keyed object that exists and differs is not changed when the management
+// policies leave out Update, though Create may have been called for it: it
+// appeared after Observe looked, the Setting is new, or a reload is owed.
 func (e *external) changes(cr *v1alpha1.Setting, want map[string]any, live *found, create bool) (change, error) {
 	p := cr.Spec.ForProvider
-	if live != nil && create && p.Match != nil && meta.GetExternalName(cr) != "" {
-		return nil, nil
-	}
 	if live == nil {
 		if !create {
 			return nil, errors.Errorf(errMissing, p.Object)
@@ -374,6 +377,9 @@ func (e *external) changes(cr *v1alpha1.Setting, want map[string]any, live *foun
 	differs := differing(want, live.properties)
 	if len(differs) == 0 {
 		return nil, nil
+	}
+	if p.Match != nil && !allowed(cr, xpv2.ManagementActionUpdate) {
+		return nil, errNoUpdate
 	}
 	update := make(map[string]any, len(differs))
 	for _, k := range differs {
@@ -396,6 +402,10 @@ func (e *external) write(ctx context.Context, cr *v1alpha1.Setting, create bool)
 		return errors.Join(err, e.reload(ctx, cr))
 	}
 	send, err := e.changes(cr, want, live, create)
+	if errors.Is(err, errNoUpdate) {
+		// A reload would activate stored values the spec no longer has.
+		return err
+	}
 	if err != nil {
 		return errors.Join(err, e.reload(ctx, cr))
 	}

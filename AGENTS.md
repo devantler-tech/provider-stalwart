@@ -113,7 +113,8 @@ defaults to off, so no informer brings other Secrets into its memory.
 - **`match` finds an object by its properties, never by ID.** `find` lists the type on every read, so
   the server's ID is never stored. No match is a missing object, which only `Create` makes; two
   matches, an incomplete list, or a value that would break the match are errors, and nothing is
-  written. `match_test.go` guards it.
+  written. `match` is immutable, or a write to one object could be left waiting for its reload while
+  the `Setting` moves on to another. `match_test.go` guards it.
 - **Delete changes nothing in Stalwart, and deletion never waits on it.** A singleton cannot be
   deleted, and deleting a keyed object can lose data. The `Setting` connector leaves `Deletes` false, so a resource being deleted gets a client
   that reports it gone without calling Stalwart, and the finalizer comes off even when the server or
@@ -155,8 +156,10 @@ defaults to off, so no informer brings other Secrets into its memory.
     external name that method is `Update`: the managed reconciler calls `Create` only for a missing
     resource. For one without, it calls `Create` when allowed and otherwise goes on to `Update`, so
     either counts. `Create` also counts with `match`, since it may have made the object: `Observe`
-    then reports it missing, and `Create` sends the reload and writes nothing else
-    (`TestCreateAloneFinishesItsReload`, `TestCreateNeverChangesAnObjectThatAppeared`).
+    then reports it missing, and `Create` sends the reload
+    (`TestCreateAloneFinishesItsReload`). Without `Update` it changes no object that exists, and if
+    that object differs it sends no reload either, which would activate values the spec has
+    withdrawn (`TestCreateAloneNeverChangesAnExistingObject`).
   - After `Create`, the managed reconciler saves the create annotations and, on a conflict, loads
     the newer object and marks it `Synced` at its generation, though `Create` applied the previous
     one. The status the provider saved can then read as up to date for a spec it has not applied,

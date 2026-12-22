@@ -69,7 +69,7 @@ func acknowledges(ack json.RawMessage) bool {
 // MaxObjects is how many objects of one type the client lists. A keyed type of
 // server settings has a handful, so a type with more is refused rather than
 // read in part: an object it left out would look missing.
-const MaxObjects = 100
+const MaxObjects = 200
 
 // ListObjects returns every object of type object, such as NetworkListener,
 // by its ID, with its properties as the server stores them.

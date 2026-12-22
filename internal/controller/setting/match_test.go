@@ -6,6 +6,7 @@ package setting
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -141,16 +142,41 @@ func onlyCreate(cr *v1alpha1.Setting) *v1alpha1.Setting {
 	return cr
 }
 
-// TestCreateNeverChangesAnObjectThatAppeared: another writer can make the
-// object after Observe reports it missing. Changing it takes Update.
-func TestCreateNeverChangesAnObjectThatAppeared(t *testing.T) {
-	srv, c := listeners(t)
-	cr := onlyCreate(matched(`{"name": "imaps"}`, `{"useTls": false}`))
-	if _, err := ext(c).Create(context.Background(), cr); err != nil {
-		t.Fatalf("Create: %v", err)
+// TestCreateAloneNeverChangesAnExistingObject: changing an object takes
+// Update, whether the Setting is new or already has its external name. An
+// owed reload waits too: it would activate values the spec has withdrawn.
+func TestCreateAloneNeverChangesAnExistingObject(t *testing.T) {
+	for _, named := range []bool{false, true} {
+		for _, pending := range []bool{false, true} {
+			srv, c := listeners(t)
+			cr := onlyCreate(matched(`{"name": "imaps"}`, `{"useTls": false}`))
+			if !named {
+				meta.SetExternalName(cr, "")
+			}
+			cr.Status.AtProvider.ReloadPending = pending
+			if _, err := ext(c).Create(context.Background(), cr); !errors.Is(err, errNoUpdate) {
+				t.Errorf("named %t, pending %t: Create = %v, want errNoUpdate", named, pending, err)
+			}
+			if slices.Contains(srv.Calls, listenerSet) || srv.Reloads != 0 || cr.Status.AtProvider.ReloadPending != pending {
+				t.Errorf("named %t, pending %t: calls %v, want no write or reload", named, pending, srv.Calls)
+			}
+		}
 	}
-	if slices.Contains(srv.Calls, listenerSet) || srv.Reloads != 0 {
-		t.Errorf("calls %v, want no write", srv.Calls)
+}
+
+// TestCreateAdoptsAnExistingObject: with Update allowed, a new Setting takes
+// over the object, and without it one that already matches.
+func TestCreateAdoptsAnExistingObject(t *testing.T) {
+	srv, c := listeners(t)
+	cr := matched(`{"name": "imaps"}`, `{"useTls": false}`)
+	meta.SetExternalName(cr, "")
+	if _, err := ext(c).Create(context.Background(), cr); err != nil || srv.Keyed[listenerType]["b"]["useTls"] != false {
+		t.Errorf("Create = %v, listener %v, want it changed", err, srv.Keyed[listenerType]["b"])
+	}
+	cr = onlyCreate(matched(`{"name": "smtp"}`, `{"useTls": true}`))
+	meta.SetExternalName(cr, "")
+	if _, err := ext(c).Create(context.Background(), cr); err != nil || meta.GetExternalName(cr) != listenerType {
+		t.Errorf("Create = %v, external name %q, want the matching object adopted", err, meta.GetExternalName(cr))
 	}
 }
 
@@ -197,14 +223,17 @@ func TestAMatchAndAValueShareANestedObject(t *testing.T) {
 	}
 }
 
-// TestAFullTypeGetsNoMoreObjects: one object more than the client lists would
-// stop every Setting of the type from being checked.
+// TestAFullTypeGetsNoMoreObjects: the provider stops creating well before a
+// type has more objects than the client lists.
 func TestAFullTypeGetsNoMoreObjects(t *testing.T) {
 	srv, c := listeners(t)
 	l := srv.Keyed[listenerType]
-	for i := len(l); i < stalwart.MaxObjects; i++ {
-		l[fmt.Sprintf("x%d", i)] = map[string]any{nameKey: fmt.Sprintf("extra-%d", i)}
+	fill := func(n int) {
+		for i := len(l); i < n; i++ {
+			l[fmt.Sprintf("x%d", i)] = map[string]any{nameKey: fmt.Sprintf("extra-%d", i)}
+		}
 	}
+	fill(maxManaged)
 	ctx := context.Background()
 	if obs, err := ext(c).Observe(ctx, matched(`{"name": "imaps"}`, `{"useTls": true}`)); err != nil || !obs.ResourceUpToDate {
 		t.Errorf("Observe of an object in a full type = %+v, %v", obs, err)
@@ -212,7 +241,7 @@ func TestAFullTypeGetsNoMoreObjects(t *testing.T) {
 	if _, err := ext(c).Create(ctx, matched(`{"name": "submissions"}`, `{}`)); err == nil || slices.Contains(srv.Calls, listenerSet) {
 		t.Errorf("Create in a full type: error %v, want an error and no write", err)
 	}
-	l["over"] = map[string]any{nameKey: "over"}
+	fill(stalwart.MaxObjects + 1)
 	if _, err := ext(c).Observe(ctx, matched(`{"name": "imaps"}`, `{}`)); err == nil {
 		t.Error("Observe read a type with more objects than the client lists")
 	}
