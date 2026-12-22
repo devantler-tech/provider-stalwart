@@ -165,9 +165,9 @@ the server gave it, so a rebuilt server needs no change to the `Setting`.
 
 Leave `match` out for a singleton, which every server has.
 
-Before you go back to a provider version without `match`, make each `Setting` that uses it
-Observe-only and wait until it owes no reload: an older version ignores `match` and could send that
-reload without checking the object.
+Before you go back to a provider version without `match`, take write access away from each `Setting`
+that uses it, as described below, and make sure that none owes a reload: an older version ignores
+`match` and could send that reload without checking the object.
 
 A property is compared with its live value at every level of the objects the spec sets: an object
 in the spec matches when every key it sets matches, and a key the server leaves out matches only

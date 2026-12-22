@@ -71,6 +71,21 @@ func TestAnUpdateReachesOnlyTheMatchedObject(t *testing.T) {
 	}
 }
 
+// TestAnObjectThatGoesWhileAReloadIsOwedIsMadeAgain: Observe reports a Setting
+// that owes a reload without reading, so the reconciler calls Update.
+func TestAnObjectThatGoesWhileAReloadIsOwedIsMadeAgain(t *testing.T) {
+	srv, c := listeners(t)
+	ctx := context.Background()
+	cr := matched(`{"name": "submissions"}`, `{"useTls": true}`)
+	cr.Status.AtProvider.ReloadPending = true
+	if obs, err := ext(c).Observe(ctx, cr); err != nil || !obs.ResourceExists || obs.ResourceUpToDate {
+		t.Fatalf("Observe = %+v, %v, want Update to be called", obs, err)
+	}
+	if _, err := ext(c).Update(ctx, cr); err != nil || len(srv.Keyed[listenerType]) != 3 || srv.Reloads != 1 || cr.Status.AtProvider.ReloadPending {
+		t.Errorf("Update = %v, listeners %v, %d reloads, want the object made and one reload", err, srv.Keyed[listenerType], srv.Reloads)
+	}
+}
+
 func TestAMissingObjectIsReportedAndOnlyCreateMakesIt(t *testing.T) {
 	srv, c := listeners(t)
 	ctx := context.Background()
@@ -78,9 +93,11 @@ func TestAMissingObjectIsReportedAndOnlyCreateMakesIt(t *testing.T) {
 	if obs, err := ext(c).Observe(ctx, cr); err != nil || obs.ResourceExists {
 		t.Fatalf("Observe = %+v, %v, want a missing object", obs, err)
 	}
+	cr.SetManagementPolicies(xpv2.ManagementPolicies{xpv2.ManagementActionObserve, xpv2.ManagementActionUpdate})
 	if _, err := ext(c).Update(ctx, cr); err == nil || slices.Contains(srv.Calls, listenerSet) {
-		t.Fatalf("Update of a missing object: error %v, calls %v, want an error and no write", err, srv.Calls)
+		t.Fatalf("Update alone of a missing object: error %v, calls %v, want an error and no write", err, srv.Calls)
 	}
+	cr.SetManagementPolicies(nil)
 	if _, err := ext(c).Create(ctx, cr); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -162,6 +179,11 @@ func TestCreateAloneNeverChangesAnExistingObject(t *testing.T) {
 				meta.SetExternalName(cr, "")
 			}
 			cr.Status.AtProvider.ReloadPending = pending
+			// Create is called for a missing resource only, so Observe itself
+			// reports a named object that differs.
+			if _, err := ext(c).Observe(context.Background(), cr); errors.Is(err, errNoUpdate) != (named && !pending) {
+				t.Errorf("named %t, pending %t: Observe = %v", named, pending, err)
+			}
 			if _, err := ext(c).Create(context.Background(), cr); !errors.Is(err, errNoUpdate) {
 				t.Errorf("named %t, pending %t: Create = %v, want errNoUpdate", named, pending, err)
 			}

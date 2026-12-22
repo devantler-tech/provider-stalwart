@@ -111,7 +111,7 @@ defaults to off, so no informer brings other Secrets into its memory.
   prove one), and delete configs and `Setting`s with `--wait=false`, since only the running
   provider removes their finalizers.
 - **`match` finds an object by its properties, never by ID.** `find` lists the type on every read, so
-  the server's ID is never stored. No match is a missing object, which only `Create` makes; two
+  the server's ID is never stored. No match is a missing object, made only if the policies allow `Create`; two
   matches, an incomplete list, or a value that would break the match are errors, and nothing is
   written. `match` holds only text: a CEL rule cannot tell that the keys of a free-form object
   changed. It is immutable, or a write to one object could be left waiting for its reload while
