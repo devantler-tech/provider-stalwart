@@ -9,7 +9,6 @@
 package v1alpha1
 
 import (
-	"k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	runtime "k8s.io/apimachinery/pkg/runtime"
 )
 
@@ -388,8 +387,10 @@ func (in *SettingParameters) DeepCopyInto(out *SettingParameters) {
 	*out = *in
 	if in.Match != nil {
 		in, out := &in.Match, &out.Match
-		*out = new(v1.JSON)
-		(*in).DeepCopyInto(*out)
+		*out = make(map[string]MatchValue, len(*in))
+		for key, val := range *in {
+			(*out)[key] = val
+		}
 	}
 	in.Value.DeepCopyInto(&out.Value)
 }

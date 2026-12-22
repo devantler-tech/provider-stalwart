@@ -69,18 +69,23 @@ spec:
                 description: SettingParameters are the configurable fields of a Setting.
                 properties:
                   match:
+                    additionalProperties:
+                      description: A MatchValue is the text a property must have for
+                        an object to match.
+                      maxLength: 1024
+                      type: string
                     description: |-
                       Match picks one object of a type that has several, such as
-                      {"name": "imaps"} for a NetworkListener: the one that has these
-                      properties, compared as value is. Leave it out for a singleton. The
+                      {"name": "imaps"} for a NetworkListener: the one whose properties have
+                      exactly these texts. Leave it out for a singleton. The
                       provider looks for the object each time and never records the
                       server's ID. If none matches, the object is created from match and
                       value together, when the management policies allow Create. If several
                       match, nothing is written. Deleting a Setting never deletes the object.
                       Immutable.
+                    maxProperties: 8
                     minProperties: 1
                     type: object
-                    x-kubernetes-preserve-unknown-fields: true
                   object:
                     description: |-
                       Object is the type of a management object of the server, such as Http

@@ -43,7 +43,7 @@ const (
 	diffPending     = "a reload of the server's settings is pending"
 	errPath         = "spec.forProvider.value: a property name must not contain /: set a nested key inside its property's object"
 	errValue        = "spec.forProvider.value must be a JSON object of properties, without id"
-	errMatch        = "spec.forProvider.match must be a JSON object of at least one property, without id or a name with /"
+	errMatch        = "spec.forProvider.match must name at least one property, without id or a name with /"
 	errMany         = "more than one %s has the properties of spec.forProvider.match, so nothing was compared or written"
 	errMissing      = "no %s has the properties of spec.forProvider.match"
 	errFull         = "no %s has the properties of spec.forProvider.match, and the server has %d, the most the provider can manage"
@@ -324,7 +324,7 @@ var writes = make(chan struct{}, 1)
 // new write, so a change the spec has since withdrawn, by writing the old
 // value, is never activated on its own. Removing the property writes nothing,
 // so the owed reload then activates the stored change. It is sent anyway
-// when the value cannot be read or compared, or when the server answers the
+// when a singleton cannot be read or compared, or when the server answers the
 // new write with an error: a refusal of the object (a SetError) stored
 // nothing, so it leaves only the earlier reload owed; after any other answer
 // the server may have stored the write, so the mark stays (failedUpdate).
@@ -345,13 +345,10 @@ func (e *external) set(ctx context.Context, cr *v1alpha1.Setting, create bool) e
 // change is one write to the server.
 type change func(ctx context.Context) error
 
-// whenCreated returns the properties of an object made from match and want,
-// merged as an update merges want onto a live object.
+// whenCreated returns the properties of an object made from match and want.
 func whenCreated(match, want map[string]any) map[string]any {
 	properties := maps.Clone(match)
-	for k, v := range want {
-		properties[k] = merge(k, v, match[k])
-	}
+	maps.Copy(properties, want)
 	return properties
 }
 
@@ -388,6 +385,15 @@ func (e *external) changes(cr *v1alpha1.Setting, want map[string]any, live *foun
 	return func(ctx context.Context) error { return e.client.UpdateObject(ctx, p.Object, live.id, update) }, nil
 }
 
+// plan reads the object again and returns the write it needs, or nil.
+func (e *external) plan(ctx context.Context, cr *v1alpha1.Setting, create bool) (change, error) {
+	want, live, err := e.readLeavingTime(ctx, cr)
+	if err != nil {
+		return nil, err
+	}
+	return e.changes(cr, want, live, create)
+}
+
 // write is set's work, done while it holds the writes lock.
 func (e *external) write(ctx context.Context, cr *v1alpha1.Setting, create bool) error {
 	p := cr.Spec.ForProvider
@@ -397,13 +403,11 @@ func (e *external) write(ctx context.Context, cr *v1alpha1.Setting, create bool)
 			_ = e.save(ctx, cr)
 		}
 	}()
-	want, live, err := e.readLeavingTime(ctx, cr)
-	if err != nil {
-		return errors.Join(err, e.reload(ctx, cr))
-	}
-	send, err := e.changes(cr, want, live, create)
-	if errors.Is(err, errNoUpdate) {
-		// A reload would activate stored values the spec no longer has.
+	send, err := e.plan(ctx, cr, create)
+	if err != nil && p.Match != nil {
+		// It is not known that the stored object is the one the spec
+		// describes, so a reload could activate values the spec no longer
+		// has. An owed reload waits until the object is found and right.
 		return err
 	}
 	if err != nil {
@@ -541,11 +545,17 @@ func desired(v apiextensionsv1.JSON) (map[string]any, error) {
 	return want, nil
 }
 
-// matching decodes the spec's match, which must name at least one property:
+// matching checks and converts the spec's match, which must name at least one property:
 // an empty one would match every object.
-func matching(v *apiextensionsv1.JSON) (map[string]any, error) {
-	match, err := desired(*v)
-	if err != nil || len(match) == 0 {
+func matching(m map[string]v1alpha1.MatchValue) (map[string]any, error) {
+	match := make(map[string]any, len(m))
+	for k, v := range m {
+		if k == "id" || strings.Contains(k, "/") {
+			return nil, errors.New(errMatch)
+		}
+		match[k] = string(v)
+	}
+	if len(match) == 0 {
 		return nil, errors.New(errMatch)
 	}
 	return match, nil
