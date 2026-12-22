@@ -148,7 +148,11 @@ whole: it matches only when each item equals the live item, keys included, and a
 spec's array as it is, so keys an item leaves out do not keep their live values. An expression's
 branches, the object under `match`, are compared and replaced whole in the same way: its keys are
 the branches themselves, so a branch the server has and the spec does not is a difference, and a
-change sends exactly the spec's branches. After a change
+change sends exactly the spec's branches. So is a set, which the management API writes as an
+object with the value `true` for each member, such as `{"10.0.0.1": true}`: a member the server
+has and the spec does not is a difference, and `{}` says the set must be empty. The provider takes
+an object for a set when every value in it is `true`, in the spec and on the server, so also
+name every key of an object that holds nothing but `true` switches. After a change
 the provider asks the server to reload its settings (`ReloadSettings`), as Stalwart's
 documentation says an apply should end. Until a reload succeeds,
 `status.atProvider.reloadPending` is `true` and the `Setting` is not up to date, so the provider
@@ -224,10 +228,9 @@ so they never undo each other's change, as long as `Setting`s that share a prope
 A `Setting` that sets another `@type` replaces the whole value at that level, the property or the
 nested object, the other `Setting`'s keys in it included, so give a variant and the keys that
 depend on it to one `Setting`. An array is always written whole, with everything inside it, so
-give each array to one `Setting` too, and each expression's `match` object: its branches are
-written whole, so two `Setting`s that each set some branches undo each other. The provider cannot
-hold off other writers, such
-as the web administration: a change another writer makes to an unmanaged key of a managed
+give each array to one `Setting` too, and each expression's `match` object and each set: they are
+written whole, so two `Setting`s that each set some branches or members undo each other. The
+provider cannot hold off other writers, such as the web administration: a change another writer makes to an unmanaged key of a managed
 property, between the provider's read and its write, can be lost.
 
 **Never put a secret in `value`.** It is stored in plain text in the resource. Stalwart takes a

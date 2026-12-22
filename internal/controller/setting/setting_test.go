@@ -172,7 +172,7 @@ func TestDeleteNeverCallsTheServer(t *testing.T) {
 }
 
 func TestSubsetAndMerge(t *testing.T) {
-	live := map[string]any{variantKey: "A", "x": float64(1), "y": map[string]any{"z": true}}
+	live := map[string]any{variantKey: "A", "x": float64(1), "y": map[string]any{"z": "on"}}
 	if !subset("", map[string]any{"y": map[string]any{}}, live) || subset("", map[string]any{variantKey: "B"}, live) {
 		t.Error("subset")
 	}
@@ -856,5 +856,44 @@ func TestAWriteDoesNotWaitForAChecksTurn(t *testing.T) {
 	}
 	if !slices.Contains(srv.Calls, "x:Http/set") {
 		t.Errorf("calls %v, want the write sent", srv.Calls)
+	}
+}
+
+// TestASetIsComparedAndReplacedWhole covers the sets of the management API:
+// objects whose keys are the members and whose values are all true.
+func TestASetIsComparedAndReplacedWhole(t *testing.T) {
+	const trusted = "trusted"
+	members := func(names ...string) map[string]any {
+		s := map[string]any{}
+		for _, n := range names {
+			s[n] = true
+		}
+		return s
+	}
+	for name, tc := range map[string]struct {
+		want, live map[string]any
+		differs    bool
+	}{
+		"the same members":        {members("a", "b"), members("b", "a"), false},
+		"both empty":              {members(), members(), false},
+		"an extra live member":    {members("a"), members("a", "b"), true},
+		"a member where none may": {members(), members("a"), true},
+		"a missing member":        {members("a"), members(), true},
+	} {
+		want, live := map[string]any{trusted: tc.want}, map[string]any{trusted: tc.live}
+		if got := len(differing(want, live)) != 0; got != tc.differs {
+			t.Errorf("%s: differs = %v, want %v", name, got, tc.differs)
+		}
+		if got := merge(trusted, tc.want, tc.live); !reflect.DeepEqual(got, any(tc.want)) {
+			t.Errorf("%s: merge = %v, want exactly the spec's members %v", name, got, tc.want)
+		}
+	}
+	// An object with any other value is not a set: keys the spec leaves out stay.
+	object := map[string]any{"enable": true, "level": "info"}
+	if d := differing(map[string]any{trusted: members("enable")}, map[string]any{trusted: object}); len(d) != 0 {
+		t.Errorf("an object with an unmanaged key: differing = %v, want none", d)
+	}
+	if got := merge(trusted, members("enable"), object); !reflect.DeepEqual(got, any(object)) {
+		t.Errorf("an object with an unmanaged key: merge = %v, want %v", got, object)
 	}
 }
