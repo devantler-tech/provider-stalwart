@@ -91,6 +91,51 @@ spec:
                     x-kubernetes-validations:
                     - message: spec.forProvider.object is immutable
                       rule: self == oldSelf
+                  references:
+                    description: |-
+                      References fill properties with the IDs the server gave other
+                      objects, such as defaultDomainId in SystemSettings. The provider looks
+                      each ID up on every reconcile. If an object is missing, or several
+                      match, nothing is written.
+                    items:
+                      description: A Reference fills one property with the ID the
+                        server gave an object.
+                      properties:
+                        match:
+                          description: |-
+                            Match picks that object by its properties, as the Setting's own match
+                            does.
+                          minProperties: 1
+                          type: object
+                          x-kubernetes-preserve-unknown-fields: true
+                        object:
+                          description: Object is the type of the object whose ID is
+                            used, such as Domain.
+                          maxLength: 64
+                          minLength: 1
+                          pattern: ^[A-Z][A-Za-z0-9]{0,63}$
+                          type: string
+                        property:
+                          description: |-
+                            Property is the name of the property to fill, at the top level of the
+                            object. It must not also be in value.
+                          maxLength: 64
+                          minLength: 1
+                          pattern: ^[a-z][A-Za-z0-9]*$
+                          type: string
+                          x-kubernetes-validations:
+                          - message: the ID of the object itself cannot be set
+                            rule: self != 'id'
+                      required:
+                      - match
+                      - object
+                      - property
+                      type: object
+                    maxItems: 16
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - property
+                    x-kubernetes-list-type: map
                   value:
                     description: |-
                       Value holds the properties to manage, as the management API takes

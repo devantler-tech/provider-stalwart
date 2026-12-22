@@ -44,8 +44,10 @@ const (
 	errPath         = "spec.forProvider.value: a property name must not contain /: set a nested key inside its property's object"
 	errValue        = "spec.forProvider.value must be a JSON object of properties, without id"
 	errMatch        = "spec.forProvider.match must be a JSON object of at least one property, without id or a name with /"
-	errMany         = "more than one %s has the properties of spec.forProvider.match, so nothing was compared or written"
-	errMissing      = "no %s has the properties of spec.forProvider.match"
+	errMany         = "more than one %s has the properties of match, so nothing was compared or written"
+	errReference    = "cannot resolve the reference for property %q"
+	errTwice        = "property %q is in both spec.forProvider.value and spec.forProvider.references, or in references twice"
+	errMissing      = "no %s has the properties of match"
 	errConflict     = "spec.forProvider.value changes a property that spec.forProvider.match names: the object would no longer match"
 )
 
@@ -179,8 +181,11 @@ func (e *external) read(ctx context.Context, cr *v1alpha1.Setting) (want map[str
 	if want, err = desired(p.Value); err != nil {
 		return nil, nil, err
 	}
+	if err := e.resolve(ctx, p.References, want); err != nil {
+		return nil, nil, err
+	}
 	if p.Match != nil {
-		live, err = e.find(ctx, p, want)
+		live, err = e.matched(ctx, p, want)
 		return want, live, err
 	}
 	raw, err := e.client.GetSingleton(ctx, p.Object)
@@ -194,14 +199,35 @@ func (e *external) read(ctx context.Context, cr *v1alpha1.Setting) (want map[str
 	return want, &found{id: stalwart.SingletonID, properties: properties}, nil
 }
 
-// find returns the one object that has the properties of the spec's match, or
-// nil if there is none. Two are an error: the provider cannot tell which one
-// the spec means. It looks on every read, so the ID the server gave the
-// object is never stored and a rebuilt server needs no change to the spec.
+// resolve adds to want each property a reference fills, with the ID of the
+// object the reference picks. No such object is an error: the server gives
+// the ID, so there is nothing to compare or write without it.
+func (e *external) resolve(ctx context.Context, references []v1alpha1.Reference, want map[string]any) error {
+	for _, r := range references {
+		if _, ok := want[r.Property]; ok {
+			return errors.Errorf(errTwice, r.Property)
+		}
+		match, err := matching(&r.Match)
+		if err != nil {
+			return errors.Wrapf(err, errReference, r.Property)
+		}
+		target, err := e.find(ctx, r.Object, match)
+		if err != nil {
+			return errors.Wrapf(err, errReference, r.Property)
+		}
+		if target == nil {
+			return errors.Wrapf(errors.Errorf(errMissing, r.Object), errReference, r.Property)
+		}
+		want[r.Property] = target.id
+	}
+	return nil
+}
+
+// matched returns the object the spec's match picks, or nil if there is none.
 //
-// A value that changes what match names is refused before anything is read: the
-// object would stop matching, and the next reconcile would create another.
-func (e *external) find(ctx context.Context, p v1alpha1.SettingParameters, want map[string]any) (*found, error) {
+// A value that changes what match names is refused before the object is read:
+// it would stop matching, and the next reconcile would create another.
+func (e *external) matched(ctx context.Context, p v1alpha1.SettingParameters, want map[string]any) (*found, error) {
 	match, err := matching(p.Match)
 	if err != nil {
 		return nil, err
@@ -209,13 +235,21 @@ func (e *external) find(ctx context.Context, p v1alpha1.SettingParameters, want 
 	if len(differing(match, whenCreated(match, want))) != 0 {
 		return nil, errors.New(errConflict)
 	}
-	objects, err := e.client.ListObjects(ctx, p.Object)
+	return e.find(ctx, p.Object, match)
+}
+
+// find returns the one object of type object that has the properties of match,
+// or nil if there is none. Two are an error: the provider cannot tell which one
+// the spec means. It looks on every read, so the ID the server gave the
+// object is never stored and a rebuilt server needs no change to the spec.
+func (e *external) find(ctx context.Context, object string, match map[string]any) (*found, error) {
+	objects, err := e.client.ListObjects(ctx, object)
 	if err != nil {
-		return nil, errors.Wrapf(err, errGet, p.Object)
+		return nil, errors.Wrapf(err, errGet, object)
 	}
 	var live *found
 	for id, raw := range objects {
-		properties, err := decoded(raw, p.Object)
+		properties, err := decoded(raw, object)
 		if err != nil {
 			return nil, err
 		}
@@ -223,7 +257,7 @@ func (e *external) find(ctx context.Context, p v1alpha1.SettingParameters, want 
 			continue
 		}
 		if live != nil {
-			return nil, errors.Errorf(errMany, p.Object)
+			return nil, errors.Errorf(errMany, object)
 		}
 		live = &found{id: id, properties: properties}
 	}

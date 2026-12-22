@@ -14,8 +14,8 @@ which Stalwart 1.x uses for all of its configuration, with an API key from a Sec
 |-----------|-------------------------------------------------------------------------------------------------------------------------------|
 | `Setting` | the properties you choose of one settings object: a singleton, such as `Http`, or one of several, such as a `NetworkListener` |
 
-It is namespaced, in the API group `stalwart.m.crossplane.io/v1alpha1`. A value cannot yet refer to
-the ID the server gave another object.
+It is namespaced, in the API group `stalwart.m.crossplane.io/v1alpha1`. A property can also hold the ID the
+server gave another object.
 
 ## Install
 
@@ -152,6 +152,25 @@ the server gave it, so a rebuilt server needs no change to the `Setting`.
 - The provider refuses a type with more than 100 objects, rather than miss one.
 
 Leave `match` out for a singleton, which every server has.
+
+Some properties hold the ID the server gave another object, which Git cannot know. `references` fills
+them. Each entry names the `property`, and the `object` type and `match` of the object whose ID it
+holds:
+
+```yaml
+forProvider:
+  object: SystemSettings
+  value: {}
+  references:
+    - property: defaultDomainId
+      object: Domain
+      match:
+        name: example.com
+```
+
+The provider looks the ID up on every reconcile. If no object or several match, the `Setting` reports
+an error and writes nothing. A property cannot be in both `value` and `references`, and must be at the
+top level of the object. Each reference adds two requests to every read.
 
 A property is compared with its live value at every level of the objects the spec sets: an object
 in the spec matches when every key it sets matches, and a key the server leaves out matches only

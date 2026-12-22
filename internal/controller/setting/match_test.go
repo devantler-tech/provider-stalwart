@@ -23,6 +23,7 @@ import (
 const (
 	listenerType = "NetworkListener"
 	listenerSet  = "x:NetworkListener/set"
+	nameKey      = "name"
 )
 
 // listeners starts a fake server with two listeners.
@@ -30,8 +31,8 @@ func listeners(t *testing.T) (*stalwarttest.Server, *stalwart.Client) {
 	t.Helper()
 	srv, c := controllertest.Client(t)
 	srv.Keyed = map[string]map[string]map[string]any{listenerType: {
-		"a": {"name": "smtp", "useTls": true, "bind": map[string]any{"0.0.0.0:25": true}},
-		"b": {"name": "imaps", "useTls": true, "bind": map[string]any{"0.0.0.0:993": true}, "protocol": "imap"},
+		"a": {nameKey: "smtp", "useTls": true, "bind": map[string]any{"0.0.0.0:25": true}},
+		"b": {nameKey: "imaps", "useTls": true, "bind": map[string]any{"0.0.0.0:993": true}, "protocol": "imap"},
 	}}
 	return srv, c
 }
@@ -78,7 +79,7 @@ func TestAMissingObjectIsReportedAndOnlyCreateMakesIt(t *testing.T) {
 	if _, err := ext(c).Create(ctx, cr); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	if got, want := srv.Keyed[listenerType]["n2"], map[string]any{"name": "submissions", "useTls": true}; !reflect.DeepEqual(got, want) {
+	if got, want := srv.Keyed[listenerType]["n2"], map[string]any{nameKey: "submissions", "useTls": true}; !reflect.DeepEqual(got, want) {
 		t.Errorf("created %v, want match and value together %v", got, want)
 	}
 	if srv.Reloads != 1 || cr.Status.AtProvider.ReloadPending || meta.GetExternalName(cr) != listenerType {
