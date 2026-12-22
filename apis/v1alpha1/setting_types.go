@@ -34,11 +34,14 @@ type Reference struct {
 
 	// Match picks that object by its properties, as the Setting's own match
 	// does.
-	// +kubebuilder:validation:Type=object
 	// +kubebuilder:validation:MinProperties=1
-	// +kubebuilder:pruning:PreserveUnknownFields
-	Match apiextensionsv1.JSON `json:"match"`
+	// +kubebuilder:validation:MaxProperties=8
+	Match map[string]MatchValue `json:"match"`
 }
+
+// A MatchValue is the text a property must have for an object to match.
+// +kubebuilder:validation:MaxLength=1024
+type MatchValue string
 
 // SettingParameters are the configurable fields of a Setting.
 // +kubebuilder:validation:XValidation:rule="has(self.match) == has(oldSelf.match) && (!has(self.match) || self.match == oldSelf.match)",message="spec.forProvider.match is immutable"
@@ -52,18 +55,17 @@ type SettingParameters struct {
 	Object string `json:"object"`
 
 	// Match picks one object of a type that has several, such as
-	// {"name": "imaps"} for a NetworkListener: the one that has these
-	// properties, compared as value is. Leave it out for a singleton. The
+	// {"name": "imaps"} for a NetworkListener: the one whose properties have
+	// exactly these texts. Leave it out for a singleton. The
 	// provider looks for the object each time and never records the
 	// server's ID. If none matches, the object is created from match and
 	// value together, when the management policies allow Create. If several
 	// match, nothing is written. Deleting a Setting never deletes the object.
 	// Immutable.
 	// +optional
-	// +kubebuilder:validation:Type=object
 	// +kubebuilder:validation:MinProperties=1
-	// +kubebuilder:pruning:PreserveUnknownFields
-	Match *apiextensionsv1.JSON `json:"match,omitempty"`
+	// +kubebuilder:validation:MaxProperties=8
+	Match map[string]MatchValue `json:"match,omitempty"`
 
 	// References fill properties with the IDs the server gave other
 	// objects, such as defaultDomainId in SystemSettings. The provider looks

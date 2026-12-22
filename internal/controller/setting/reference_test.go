@@ -6,12 +6,11 @@ package setting
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
 	"testing"
-
-	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 
 	"github.com/devantler-tech/provider-stalwart/apis/v1alpha1"
 	"github.com/devantler-tech/provider-stalwart/internal/clients/stalwart"
@@ -39,9 +38,11 @@ func domains(t *testing.T) (*stalwarttest.Server, *stalwart.Client) {
 
 func referring(value, match string) *v1alpha1.Setting {
 	cr := setting(systemType, value, true)
-	cr.Spec.ForProvider.References = []v1alpha1.Reference{
-		{Property: domainID, Object: "Domain", Match: apiextensionsv1.JSON{Raw: []byte(match)}},
+	r := v1alpha1.Reference{Property: domainID, Object: "Domain"}
+	if err := json.Unmarshal([]byte(match), &r.Match); err != nil {
+		panic(err)
 	}
+	cr.Spec.ForProvider.References = []v1alpha1.Reference{r}
 	return cr
 }
 
@@ -70,17 +71,21 @@ func TestAReferenceIsComparedAndWrittenAsAnID(t *testing.T) {
 func TestAnUnclearReferenceWritesNothing(t *testing.T) {
 	for name, tc := range map[string]struct{ value, match, want string }{
 		"no such object":    {`{}`, `{"name": "example.net"}`, "no Domain"},
-		"two objects":       {`{}`, `{"isEnabled": true}`, "more than one"},
+		"two objects":       {`{}`, `{"directory": "main"}`, "more than one"},
 		"an empty match":    {`{}`, `{}`, "at least one property"},
 		"also in the value": {`{"defaultDomainId": "d1"}`, exampleDomain, "references"},
 	} {
 		srv, c := domains(t)
+		for _, d := range srv.Keyed["Domain"] {
+			d["directory"] = "main"
+		}
 		cr := referring(tc.value, tc.match)
 		if _, err := ext(c).Observe(context.Background(), cr); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: Observe error = %v, want %q", name, err, tc.want)
 		}
-		if _, err := ext(c).Update(context.Background(), cr); err == nil || slices.Contains(srv.Calls, "x:SystemSettings/set") {
-			t.Errorf("%s: Update error %v, calls %v, want an error and no write", name, err, srv.Calls)
+		cr.Status.AtProvider.ReloadPending = true
+		if _, err := ext(c).Update(context.Background(), cr); err == nil || slices.Contains(srv.Calls, "x:SystemSettings/set") || srv.Reloads != 0 {
+			t.Errorf("%s: Update error %v, calls %v, want an error and no write or reload", name, err, srv.Calls)
 		}
 	}
 }

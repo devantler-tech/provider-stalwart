@@ -140,9 +140,10 @@ set a nested key inside its property's object instead. Write integers plainly, w
 still differ. Kubernetes itself can round a larger integer, or a number written with an exponent,
 before the provider sees it.
 
-A type such as `NetworkListener` has several objects. `match` picks one: the object that has all the
-properties `match` names, compared as `value` is. Pick properties that identify it, such as
-`{"name": "imaps"}`. The provider looks for the object on every reconcile and never records the ID
+A type such as `NetworkListener` has several objects. `match` picks one: the object whose properties
+have exactly the texts `match` gives. Pick properties that identify it, such as
+`{"name": "imaps"}`, and let no other `Setting` manage those properties: changing one would make this
+`Setting` lose its object or pick another. The provider looks for the object on every reconcile and never records the ID
 the server gave it, so a rebuilt server needs no change to the `Setting`.
 
 - If no object matches, the resource does not exist: `Create` makes it from `match` and `value`
@@ -152,7 +153,8 @@ the server gave it, so a rebuilt server needs no change to the `Setting`.
   settle that, allow `Update` or correct the object in Stalwart.
 - `match` cannot change, so a `Setting` never leaves one object half done for another. Make a new
   `Setting` instead.
-- If several match, the `Setting` reports an error and writes nothing.
+- If several match, or the objects cannot be read, the `Setting` reports an error, and writes and
+  reloads nothing. A reload it owes is sent once it finds its object again.
 - A `value` that changes a property `match` names is refused, since the object would stop matching.
 - The provider refuses a type with more than 200 objects, rather than miss one, and creates none in
   a type that has 100 or more.
@@ -179,8 +181,12 @@ forProvider:
 ```
 
 The provider looks the ID up on every reconcile. If no object or several match, the `Setting` reports
-an error and writes nothing. A property cannot be in both `value` and `references`, and must be at the
+an error, and writes and reloads nothing. A property cannot be in both `value` and `references`, and must be at the
 top level of the object. Each reference adds two requests to every read.
+
+Before you go back to a provider version without `match` or `references`, make each `Setting` that
+uses them Observe-only and wait until it owes no reload: an older version ignores them and could send
+that reload without checking the object.
 
 A property is compared with its live value at every level of the objects the spec sets: an object
 in the spec matches when every key it sets matches, and a key the server leaves out matches only
@@ -215,7 +221,7 @@ owed is sent after the `Setting`'s next change, so once a revert in Git is writt
 reload never serves the change you reverted. A revert means setting the property back to the value
 the server should hold: removing it from `value` writes nothing, so the owed reload activates the
 stored change. If the spec never set that property before, write its old value explicitly. When
-the server refuses the change, or a value cannot be read or compared, the owed reload is sent at
+the server refuses the change, or a singleton without `references` cannot be read or compared, the owed reload is sent at
 once, so neither can hold it up; that reload activates what the server stores, a change you have
 reverted included. A change the server refuses, naming why, stores nothing, so it does not make
 the provider reload. Any other error may come after the server stored the change, since Stalwart

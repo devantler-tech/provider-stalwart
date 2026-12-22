@@ -6,6 +6,7 @@ package setting
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -15,7 +16,6 @@ import (
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/meta"
 	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
-	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 
 	"github.com/devantler-tech/provider-stalwart/apis/v1alpha1"
 	"github.com/devantler-tech/provider-stalwart/internal/clients/stalwart"
@@ -42,7 +42,9 @@ func listeners(t *testing.T) (*stalwarttest.Server, *stalwart.Client) {
 
 func matched(match, value string) *v1alpha1.Setting {
 	cr := setting(listenerType, value, true)
-	cr.Spec.ForProvider.Match = &apiextensionsv1.JSON{Raw: []byte(match)}
+	if err := json.Unmarshal([]byte(match), &cr.Spec.ForProvider.Match); err != nil {
+		panic(err)
+	}
 	return cr
 }
 
@@ -109,12 +111,13 @@ func TestACreateWithALostAnswerStillOwesItsReload(t *testing.T) {
 
 func TestAnUnclearMatchWritesNothing(t *testing.T) {
 	for name, tc := range map[string]struct{ match, value, want string }{
-		"two objects match":             {`{"useTls": true}`, `{"protocol": "smtp"}`, "more than one"},
+		"two objects match":             {`{"protocol": "imap"}`, `{"useTls": false}`, "more than one"},
 		"an empty match":                {`{}`, `{"useTls": false}`, "at least one property"},
 		"a match by ID":                 {`{"id": "a"}`, `{"useTls": false}`, "without id"},
 		"a value that breaks the match": {`{"name": "imaps"}`, `{"name": "other"}`, "no longer match"},
 	} {
 		srv, c := listeners(t)
+		srv.Keyed[listenerType]["a"]["protocol"] = "imap"
 		cr := matched(tc.match, tc.value)
 		if _, err := ext(c).Observe(context.Background(), cr); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: Observe error = %v, want %q", name, err, tc.want)
@@ -122,8 +125,13 @@ func TestAnUnclearMatchWritesNothing(t *testing.T) {
 		if _, err := ext(c).Create(context.Background(), cr); err == nil {
 			t.Errorf("%s: Create succeeded", name)
 		}
-		if slices.Contains(srv.Calls, listenerSet) {
-			t.Errorf("%s: calls %v, want no write", name, srv.Calls)
+		// A reload an earlier write owes waits as well.
+		cr.Status.AtProvider.ReloadPending = true
+		if _, err := ext(c).Update(context.Background(), cr); err == nil || !cr.Status.AtProvider.ReloadPending {
+			t.Errorf("%s: Update = %v, pending %t, want an error and the reload still owed", name, err, cr.Status.AtProvider.ReloadPending)
+		}
+		if slices.Contains(srv.Calls, listenerSet) || srv.Reloads != 0 {
+			t.Errorf("%s: calls %v, want no write or reload", name, srv.Calls)
 		}
 	}
 }
@@ -202,24 +210,6 @@ func TestCreateAloneFinishesItsReload(t *testing.T) {
 	}
 	if obs, err := ext(c).Observe(ctx, cr); err != nil || !obs.ResourceExists || !obs.ResourceUpToDate {
 		t.Errorf("Observe = %+v, %v, want it up to date", obs, err)
-	}
-}
-
-func TestAMatchAndAValueShareANestedObject(t *testing.T) {
-	srv, c := listeners(t)
-	srv.Keyed[listenerType]["b"]["tlsClientAuth"] = map[string]any{variantKey: "Required"}
-	match := `{"name": "%s", "tlsClientAuth": {"@type": "Required"}}`
-	obs, err := ext(c).Observe(context.Background(), matched(strings.Replace(match, "%s", "imaps", 1), `{"tlsClientAuth": {}}`))
-	if err != nil || !obs.ResourceUpToDate {
-		t.Errorf("Observe = %+v, %v, want it up to date", obs, err)
-	}
-	cr := matched(strings.Replace(match, "%s", "submissions", 1), `{"tlsClientAuth": {"depth": "1"}}`)
-	if _, err := ext(c).Create(context.Background(), cr); err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-	want := map[string]any{variantKey: "Required", "depth": "1"}
-	if got := srv.Keyed[listenerType]["n2"]["tlsClientAuth"]; !reflect.DeepEqual(got, want) {
-		t.Errorf("created %v, want %v", got, want)
 	}
 }
 

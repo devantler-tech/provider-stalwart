@@ -368,17 +368,17 @@ func TestTransitionRules(t *testing.T) {
 			wantErr: "spec.forProvider.object is immutable",
 		},
 		"SettingMatchKept": {
-			old: `{kind: Setting, spec: {forProvider: {object: Domain, match: {name: a, key: {ip: true}}, value: {}}}}`,
-			new: `{kind: Setting, spec: {forProvider: {object: Domain, match: {key: {ip: true}, name: a}, value: {x: 1}}}}`,
+			old: `{kind: Setting, spec: {forProvider: {object: Domain, match: {name: a, protocol: b}, value: {}}}}`,
+			new: `{kind: Setting, spec: {forProvider: {object: Domain, match: {protocol: b, name: a}, value: {x: 1}}}}`,
 		},
 		"SettingMatchChanged": {
 			old:     `{kind: Setting, spec: {forProvider: {object: Domain, match: {name: a}, value: {}}}}`,
 			new:     `{kind: Setting, spec: {forProvider: {object: Domain, match: {name: b}, value: {}}}}`,
 			wantErr: matchImmutable,
 		},
-		"SettingNestedMatchChanged": {
-			old:     `{kind: Setting, spec: {forProvider: {object: Domain, match: {key: {ip: true}}, value: {}}}}`,
-			new:     `{kind: Setting, spec: {forProvider: {object: Domain, match: {key: {ip: false}}, value: {}}}}`,
+		"SettingMatchKeyReplaced": {
+			old:     `{kind: Setting, spec: {forProvider: {object: NetworkListener, match: {name: smtp}, value: {}}}}`,
+			new:     `{kind: Setting, spec: {forProvider: {object: NetworkListener, match: {protocol: imap}, value: {}}}}`,
 			wantErr: matchImmutable,
 		},
 		"SettingMatchAdded": {
