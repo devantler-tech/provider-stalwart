@@ -116,6 +116,8 @@ defaults to off, so no informer brings other Secrets into its memory.
   written. `match` holds only text: a CEL rule cannot tell that the keys of a free-form object
   changed. It is immutable, or a write to one object could be left waiting for its reload while
   the `Setting` moves on to another. `match_test.go` guards it.
+- A reference is resolved to an ID on every read, and an ID is never stored. A reference that picks no
+  object, or several, writes nothing. `reference_test.go` guards it.
 - **Delete changes nothing in Stalwart, and deletion never waits on it.** A singleton cannot be
   deleted, and deleting a keyed object can lose data. The `Setting` connector leaves `Deletes` false, so a resource being deleted gets a client
   that reports it gone without calling Stalwart, and the finalizer comes off even when the server or
@@ -160,8 +162,12 @@ defaults to off, so no informer brings other Secrets into its memory.
     then reports it missing, and `Create` sends the reload
     (`TestCreateAloneFinishesItsReload`). Without `Update` it changes no object that exists, and if
     that object differs it sends no reload either, which would activate values the spec has
-    withdrawn (`TestCreateAloneNeverChangesAnExistingObject`). For the same reason a keyed object
-    that cannot be found or read keeps its reload owed (`TestAnUnclearMatchWritesNothing`).
+    withdrawn (`TestCreateAloneNeverChangesAnExistingObject`). For the same reason, a `Setting`
+    with `match` or `references` keeps its reload owed when its object, or one it refers to, cannot
+    be read, when several match, or when one is missing
+    (`TestAnUnclearMatchWritesNothing`, `TestAnUnclearReferenceWritesNothing`).
+    Only a missing object of the spec's own `match` is made again and then reloaded, if the policies
+    allow `Create` (`TestAnObjectThatGoesWhileAReloadIsOwedIsMadeAgain`).
   - After `Create`, the managed reconciler saves the create annotations and, on a conflict, loads
     the newer object and marks it `Synced` at its generation, though `Create` applied the previous
     one. The status the provider saved can then read as up to date for a spec it has not applied,

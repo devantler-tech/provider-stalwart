@@ -14,8 +14,8 @@ which Stalwart 1.x uses for all of its configuration, with an API key from a Sec
 |-----------|-------------------------------------------------------------------------------------------------------------------------------|
 | `Setting` | the properties you choose of one settings object: a singleton, such as `Http`, or one of several, such as a `NetworkListener` |
 
-It is namespaced, in the API group `stalwart.m.crossplane.io/v1alpha1`. A value cannot yet refer to
-the ID the server gave another object.
+It is namespaced, in the API group `stalwart.m.crossplane.io/v1alpha1`. A property can
+also hold the ID the server gave another object.
 
 ## Install
 
@@ -165,9 +165,31 @@ the server gave it, so a rebuilt server needs no change to the `Setting`.
 
 Leave `match` out for a singleton, which every server has.
 
-Before you go back to a provider version without `match`, take write access away from each `Setting`
-that uses it, as described below, and make sure that none owes a reload: an older version ignores
-`match` and could send that reload without checking the object.
+Some properties hold the ID the server gave another object, which Git cannot know. `references` fills
+them. Each entry names the `property`, and the `object` type and `match` of the object whose ID it
+holds:
+
+```yaml
+forProvider:
+  object: SystemSettings
+  value: {}
+  references:
+    - property: defaultDomainId
+      object: Domain
+      match:
+        name: example.com
+```
+
+The provider looks the ID up on every reconcile. If no object or several match, the `Setting` reports
+an error, and writes and reloads nothing. A property cannot be in both `value` and `references`, and
+must be at the top level of the object. Each reference adds two requests to every read.
+
+While a reference cannot be resolved, the `Setting` corrects none of its other properties either. To
+change one before the reference works again, take the entry out of `references`.
+
+Before you go back to a provider version without `match` or `references`, take write access away
+from each `Setting` that uses them, as described below, and make sure that none owes a reload: an
+older version ignores them and could send that reload without checking the object.
 
 A property is compared with its live value at every level of the objects the spec sets: an object
 in the spec matches when every key it sets matches, and a key the server leaves out matches only
@@ -202,7 +224,7 @@ owed is sent after the `Setting`'s next change, so once a revert in Git is writt
 reload never serves the change you reverted. A revert means setting the property back to the value
 the server should hold: removing it from `value` writes nothing, so the owed reload activates the
 stored change. If the spec never set that property before, write its old value explicitly. When
-the server refuses the change, or a singleton cannot be read or compared, the owed reload is sent at
+the server refuses the change, or a singleton without `references` cannot be read or compared, the owed reload is sent at
 once, so neither can hold it up; that reload activates what the server stores, a change you have
 reverted included. A change the server refuses, naming why, stores nothing, so it does not make
 the provider reload. Any other error may come after the server stored the change, since Stalwart

@@ -43,10 +43,12 @@ const (
 	diffPending     = "a reload of the server's settings is pending"
 	errPath         = "spec.forProvider.value: a property name must not contain /: set a nested key inside its property's object"
 	errValue        = "spec.forProvider.value must be a JSON object of properties, without id"
-	errMatch        = "spec.forProvider.match must name at least one property, without id or a name with /"
-	errMany         = "more than one %s has the properties of spec.forProvider.match, so nothing was compared or written"
-	errMissing      = "no %s has the properties of spec.forProvider.match"
-	errFull         = "no %s has the properties of spec.forProvider.match, and the server has %d, the most the provider can manage"
+	errMatch        = "match must name at least one property, without id or a name with /"
+	errMany         = "more than one %s has the properties of match, so nothing was compared or written"
+	errReference    = "cannot resolve the reference for property %q"
+	errTwice        = "property %q is in both spec.forProvider.value and spec.forProvider.references, or in references twice"
+	errMissing      = "no %s has the properties of match"
+	errFull         = "no %s has the properties of match, and the server has %d or more, so the provider creates no more"
 	errConflict     = "spec.forProvider.value changes a property that spec.forProvider.match names: the object would no longer match"
 )
 
@@ -206,8 +208,11 @@ func (e *external) read(ctx context.Context, cr *v1alpha1.Setting) (want map[str
 	if want, err = desired(p.Value); err != nil {
 		return nil, nil, err
 	}
+	if err := e.resolve(ctx, p.References, want); err != nil {
+		return nil, nil, err
+	}
 	if p.Match != nil {
-		live, err = e.find(ctx, p, want)
+		live, err = e.matched(ctx, p, want)
 		return want, live, err
 	}
 	raw, err := e.client.GetSingleton(ctx, p.Object)
@@ -221,14 +226,35 @@ func (e *external) read(ctx context.Context, cr *v1alpha1.Setting) (want map[str
 	return want, &found{id: stalwart.SingletonID, properties: properties}, nil
 }
 
-// find returns the one object that has the properties of the spec's match, or
-// nil if there is none. Two are an error: the provider cannot tell which one
-// the spec means. It looks on every read, so the ID the server gave the
-// object is never stored and a rebuilt server needs no change to the spec.
+// resolve adds to want each property a reference fills, with the ID of the
+// object the reference picks. No such object is an error: the server gives
+// the ID, so there is nothing to compare or write without it.
+func (e *external) resolve(ctx context.Context, references []v1alpha1.Reference, want map[string]any) error {
+	for _, r := range references {
+		if _, ok := want[r.Property]; ok {
+			return errors.Errorf(errTwice, r.Property)
+		}
+		match, err := matching(r.Match)
+		if err != nil {
+			return errors.Wrapf(err, errReference, r.Property)
+		}
+		target, _, err := e.find(ctx, r.Object, match)
+		if err != nil {
+			return errors.Wrapf(err, errReference, r.Property)
+		}
+		if target == nil {
+			return errors.Wrapf(errors.Errorf(errMissing, r.Object), errReference, r.Property)
+		}
+		want[r.Property] = target.id
+	}
+	return nil
+}
+
+// matched returns the object the spec's match picks, or nil if there is none.
 //
-// A value that changes what match names is refused before anything is read: the
-// object would stop matching, and the next reconcile would create another.
-func (e *external) find(ctx context.Context, p v1alpha1.SettingParameters, want map[string]any) (*found, error) {
+// A value that changes what match names is refused before the object is read:
+// it would stop matching, and the next reconcile would create another.
+func (e *external) matched(ctx context.Context, p v1alpha1.SettingParameters, want map[string]any) (*found, error) {
 	match, err := matching(p.Match)
 	if err != nil {
 		return nil, err
@@ -236,28 +262,37 @@ func (e *external) find(ctx context.Context, p v1alpha1.SettingParameters, want 
 	if len(differing(match, whenCreated(match, want))) != 0 {
 		return nil, errors.New(errConflict)
 	}
-	objects, err := e.client.ListObjects(ctx, p.Object)
-	if err != nil {
-		return nil, errors.Wrapf(err, errGet, p.Object)
+	live, count, err := e.find(ctx, p.Object, match)
+	if err == nil && live == nil && count >= maxManaged {
+		return nil, errors.Errorf(errFull, p.Object, maxManaged)
 	}
-	var live *found
+	return live, err
+}
+
+// find returns the one object of type object that has the properties of match,
+// or nil if there is none, and how many objects of the type there are. Two
+// matches are an error: the provider cannot tell which one the spec means. It
+// looks on every read, so the ID the server gave the object is never stored
+// and a rebuilt server needs no change to the spec.
+func (e *external) find(ctx context.Context, object string, match map[string]any) (live *found, count int, err error) {
+	objects, err := e.client.ListObjects(ctx, object)
+	if err != nil {
+		return nil, 0, errors.Wrapf(err, errGet, object)
+	}
 	for id, raw := range objects {
-		properties, err := decoded(raw, p.Object)
+		properties, err := decoded(raw, object)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		if len(differing(match, properties)) != 0 {
 			continue
 		}
 		if live != nil {
-			return nil, errors.Errorf(errMany, p.Object)
+			return nil, 0, errors.Errorf(errMany, object)
 		}
 		live = &found{id: id, properties: properties}
 	}
-	if live == nil && len(objects) >= maxManaged {
-		return nil, errors.Errorf(errFull, p.Object, maxManaged)
-	}
-	return live, nil
+	return live, len(objects), nil
 }
 
 // decoded decodes the properties of an object of the server.
@@ -335,7 +370,7 @@ var writes = make(chan struct{}, 1)
 // new write, so a change the spec has since withdrawn, by writing the old
 // value, is never activated on its own. Removing the property writes nothing,
 // so the owed reload then activates the stored change. It is sent anyway
-// when a singleton cannot be read or compared, or when the server answers the
+// when a singleton without references cannot be read or compared, or when the server answers the
 // new write with an error: a refusal of the object (a SetError) stored
 // nothing, so it leaves only the earlier reload owed; after any other answer
 // the server may have stored the write, so the mark stays (failedUpdate).
@@ -405,6 +440,14 @@ func (e *external) plan(ctx context.Context, cr *v1alpha1.Setting) (change, erro
 	return e.changes(cr, want, live)
 }
 
+// looksUp reports whether the spec finds an object by its properties. While
+// that fails, it is not known that the stored object is the one the spec
+// describes, so a reload could activate values the spec no longer has: an
+// owed reload waits until every object is found and right.
+func looksUp(p v1alpha1.SettingParameters) bool {
+	return p.Match != nil || len(p.References) != 0
+}
+
 // write is set's work, done while it holds the writes lock.
 func (e *external) write(ctx context.Context, cr *v1alpha1.Setting) error {
 	p := cr.Spec.ForProvider
@@ -415,10 +458,7 @@ func (e *external) write(ctx context.Context, cr *v1alpha1.Setting) error {
 		}
 	}()
 	send, err := e.plan(ctx, cr)
-	if err != nil && p.Match != nil {
-		// It is not known that the stored object is the one the spec
-		// describes, so a reload could activate values the spec no longer
-		// has. An owed reload waits until the object is found and right.
+	if err != nil && looksUp(p) {
 		return err
 	}
 	if err != nil {

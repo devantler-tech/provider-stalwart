@@ -16,6 +16,29 @@ var (
 	_ resource.ManagedList = &SettingList{}
 )
 
+// A Reference fills one property with the ID the server gave an object.
+type Reference struct {
+	// Property is the name of the property to fill, at the top level of the
+	// object. It must not also be in value.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=64
+	// +kubebuilder:validation:Pattern=`^[a-z][A-Za-z0-9]*$`
+	// +kubebuilder:validation:XValidation:rule="self != 'id'",message="the ID of the object itself cannot be set"
+	Property string `json:"property"`
+
+	// Object is the type of the object whose ID is used, such as Domain.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=64
+	// +kubebuilder:validation:Pattern=`^[A-Z][A-Za-z0-9]{0,63}$`
+	Object string `json:"object"`
+
+	// Match picks that object by its properties, as the Setting's own match
+	// does.
+	// +kubebuilder:validation:MinProperties=1
+	// +kubebuilder:validation:MaxProperties=8
+	Match map[string]MatchValue `json:"match"`
+}
+
 // A MatchValue is the text a property must have for an object to match.
 // +kubebuilder:validation:MaxLength=1024
 type MatchValue string
@@ -43,6 +66,16 @@ type SettingParameters struct {
 	// +kubebuilder:validation:MinProperties=1
 	// +kubebuilder:validation:MaxProperties=8
 	Match map[string]MatchValue `json:"match,omitempty"`
+
+	// References fill properties with the IDs the server gave other
+	// objects, such as defaultDomainId in SystemSettings. The provider looks
+	// each ID up on every reconcile. If an object is missing, or several
+	// match, nothing is written.
+	// +optional
+	// +listType=map
+	// +listMapKey=property
+	// +kubebuilder:validation:MaxItems=16
+	References []Reference `json:"references,omitempty"`
 
 	// Value holds the properties to manage, as the management API takes
 	// them. Properties it leaves out are not managed. An object value is

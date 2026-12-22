@@ -263,6 +263,21 @@ func TestValidation(t *testing.T) {
 			manifest: `{kind: Setting, spec: {forProvider: {object: Http/set, value: {}}}}`,
 			wantErr:  "spec.forProvider.object in body should match",
 		},
+		"SettingReference": {
+			manifest: `{kind: Setting, spec: {forProvider: {object: SystemSettings, value: {}, references: [{property: defaultDomainId, object: Domain, match: {name: a}}]}}}`,
+		},
+		"SettingReferenceTwice": {
+			manifest: `{kind: Setting, spec: {forProvider: {object: SystemSettings, value: {}, references: [{property: a, object: Domain, match: {name: a}}, {property: a, object: Domain, match: {name: b}}]}}}`,
+			wantErr:  "Duplicate value",
+		},
+		"SettingReferenceToOwnID": {
+			manifest: `{kind: Setting, spec: {forProvider: {object: SystemSettings, value: {}, references: [{property: id, object: Domain, match: {name: a}}]}}}`,
+			wantErr:  "the ID of the object itself cannot be set",
+		},
+		"SettingReferenceEmptyMatch": {
+			manifest: `{kind: Setting, spec: {forProvider: {object: SystemSettings, value: {}, references: [{property: a, object: Domain, match: {}}]}}}`,
+			wantErr:  "at least 1 properties",
+		},
 
 		"ProviderConfig": {
 			manifest: pc + `{name: stalwart, key: api-key}}}}`,
