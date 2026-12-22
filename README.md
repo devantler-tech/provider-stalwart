@@ -46,8 +46,9 @@ network that encrypts the traffic between pods. Without that, anyone who can see
 take the key. The provider ignores `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`, so a request goes
 straight to the URL and never through a proxy that would see the key.
 
-The provider sends one request at a time, however many resources it checks at once, because a
-Stalwart server refuses an account's requests above a small number in flight. When the server
+The provider checks one resource for drift at a time, whatever `--max-reconcile-rate` says, because
+a Stalwart server refuses an account's requests above a small number in flight. A write does not
+wait for a check, so at most one check and one write are in flight together. When the server
 refuses a request, the error names the HTTP status and the problem type the server gave, such as
 `urn:ietf:params:jmap:error:limit`, and never the server's free text.
 
@@ -165,8 +166,7 @@ the server should hold: removing it from `value` writes nothing, so the owed rel
 stored change. If the spec never set that property before, write its old value explicitly. When
 the server refuses the change, or a value cannot be read or compared, the owed reload is sent at
 once, so neither can hold it up; that reload activates what the server stores, a change you have
-reverted included. A read also fails when it waits for its turn, behind another resource's
-request, past its deadline. A change the server refuses, naming why, stores nothing, so it does not make
+reverted included. A change the server refuses, naming why, stores nothing, so it does not make
 the provider reload. Any other error may come after the server stored the change, since Stalwart
 writes a setting before it clears its caches, so it keeps the reload owed. When the server finished
 answering, with an error or with an answer the provider cannot read, the provider sends that reload

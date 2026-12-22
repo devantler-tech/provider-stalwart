@@ -12,10 +12,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/devantler-tech/provider-stalwart/internal/clients/stalwart"
 	"github.com/devantler-tech/provider-stalwart/internal/clients/stalwart/stalwarttest"
@@ -323,81 +320,5 @@ func TestARefusedRequestNamesItsProblemTypeAndNothingElse(t *testing.T) {
 		if !errors.As(err, &ae) || !strings.HasSuffix(err.Error(), "answered "+tc.want) || strings.Contains(err.Error(), "secret") {
 			t.Errorf("%s: error = %v, want an AnswerError ending in %q without the server's text", name, err, tc.want)
 		}
-	}
-}
-
-func TestRequestsReachTheServerOneAtATime(t *testing.T) {
-	var now, most, served atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		served.Add(1)
-		n := now.Add(1)
-		for {
-			m := most.Load()
-			if n <= m || most.CompareAndSwap(m, n) {
-				break
-			}
-		}
-		time.Sleep(5 * time.Millisecond)
-		now.Add(-1)
-		w.WriteHeader(http.StatusBadRequest)
-	}))
-	defer srv.Close()
-	var wg sync.WaitGroup
-	errs := make(chan error, 8)
-	for range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			// Each caller has its own client, as each reconcile does.
-			_, err := client(t, srv.URL, stalwarttest.Key).GetSingleton(context.Background(), "Http")
-			errs <- err
-		}()
-	}
-	wg.Wait()
-	close(errs)
-	for err := range errs {
-		var ae *stalwart.AnswerError
-		if !errors.As(err, &ae) {
-			t.Errorf("a caller's error = %v, want the server's refusal", err)
-		}
-	}
-	if most.Load() != 1 || served.Load() != 8 {
-		t.Errorf("the server saw %d requests at once and %d in all, want 1 and 8", most.Load(), served.Load())
-	}
-}
-
-func TestACallerWaitingForItsTurnReturnsWhenItsContextEnds(t *testing.T) {
-	entered, release := make(chan struct{}), make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		close(entered)
-		<-release
-		w.WriteHeader(http.StatusBadRequest)
-	}))
-	defer srv.Close()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_, _ = client(t, srv.URL, stalwarttest.Key).GetSingleton(context.Background(), "Http")
-	}()
-	// Release the first request on every way out, so a failure does not
-	// wait for the client's timeout.
-	defer func() { close(release); <-done }()
-	<-entered
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
-	defer cancel()
-	waited := make(chan error, 1)
-	go func() {
-		_, err := client(t, srv.URL, stalwarttest.Key).GetSingleton(ctx, "Http")
-		waited <- err
-	}()
-	// Far below the first request's timeout: a caller that could only
-	// return once the slot is free would not answer in time.
-	select {
-	case err := <-waited:
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Errorf("the waiting caller's error = %v, want its deadline", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Error("the waiting caller did not return at its deadline while the first request was in flight")
 	}
 }

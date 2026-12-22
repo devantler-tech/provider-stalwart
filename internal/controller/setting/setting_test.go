@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"slices"
 	"strings"
@@ -753,5 +755,106 @@ func TestAnExpressionsBranchesAreComparedAndReplacedWhole(t *testing.T) {
 	same := map[string]any{route: map[string]any{match: map[string]any{"0": branch}}}
 	if d := differing(same, live); d != nil {
 		t.Errorf("differing = %v, want none: the branches are equal and the other keys are not managed", d)
+	}
+}
+
+// observer returns an external client of its own, as each reconcile has,
+// for a server that answers every request with handler.
+func observer(t *testing.T, url string) managed.TypedExternalClient[*v1alpha1.Setting] {
+	t.Helper()
+	c, err := stalwart.New(stalwart.Settings{ServerURL: url, AllowHTTP: true}, stalwarttest.Key)
+	if err != nil {
+		t.Fatalf("stalwart.New: %v", err)
+	}
+	return ext(c)
+}
+
+func TestChecksReachTheServerOneAtATime(t *testing.T) {
+	var now, most, served atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		served.Add(1)
+		n := now.Add(1)
+		for {
+			m := most.Load()
+			if n <= m || most.CompareAndSwap(m, n) {
+				break
+			}
+		}
+		time.Sleep(5 * time.Millisecond)
+		now.Add(-1)
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	defer srv.Close()
+	var wg sync.WaitGroup
+	errs := make(chan error, 8)
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := observer(t, srv.URL).Observe(context.Background(), setting("Http", `{"usePermissiveCors": true}`, true))
+			errs <- err
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		var ae *stalwart.AnswerError
+		if !errors.As(err, &ae) {
+			t.Errorf("a check's error = %v, want the server's refusal", err)
+		}
+	}
+	if most.Load() != 1 || served.Load() != 8 {
+		t.Errorf("the server saw %d checks at once and %d in all, want 1 and 8", most.Load(), served.Load())
+	}
+}
+
+func TestACheckWaitingForItsTurnReturnsWhenItsContextEnds(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		close(entered)
+		<-release
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	defer srv.Close()
+	cr := func() *v1alpha1.Setting { return setting("Http", `{"usePermissiveCors": true}`, true) }
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = observer(t, srv.URL).Observe(context.Background(), cr())
+	}()
+	// Release the first check on every way out, so a failure does not wait
+	// for the client's timeout.
+	defer func() { close(release); <-done }()
+	<-entered
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	waited := make(chan error, 1)
+	go func() {
+		_, err := observer(t, srv.URL).Observe(ctx, cr())
+		waited <- err
+	}()
+	// Far below the first check's timeout: a caller that could only return
+	// once the slot is free would not answer in time.
+	select {
+	case err := <-waited:
+		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "were not read") {
+			t.Errorf("the waiting check's error = %v, want its deadline and that nothing was read", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the waiting check did not return at its deadline while the first was in flight")
+	}
+}
+
+func TestAWriteDoesNotWaitForAChecksTurn(t *testing.T) {
+	srv, c := controllertest.Client(t)
+	reads <- struct{}{}
+	defer func() { <-reads }()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := ext(c).Update(ctx, setting("Http", `{"usePermissiveCors": true}`, true)); err != nil {
+		t.Fatalf("Update while a check holds its turn: %v", err)
+	}
+	if !slices.Contains(srv.Calls, "x:Http/set") {
+		t.Errorf("calls %v, want the write sent", srv.Calls)
 	}
 }

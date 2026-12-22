@@ -60,10 +60,6 @@ type Settings struct {
 // key to wherever a response points.
 var errRedirect = errors.New("refusing to follow a redirect from the Stalwart management API")
 
-// inFlight lets one request at a time reach the server. The provider talks
-// to one server, set on its command line.
-var inFlight = make(chan struct{}, 1)
-
 // errNoKey is a Secret key without an API key.
 var errNoKey = errors.New("the API key is empty")
 
@@ -220,17 +216,6 @@ func (c *Client) post(ctx context.Context, method string, args any) ([]byte, err
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", userAgent())
-	// One request at a time. The server refuses an account's requests above
-	// a small number in flight, and every resource shares one server and
-	// often one API key, so the controller's parallel reconciles must not
-	// become parallel requests. A caller whose context ends while it waits
-	// returns at once, so one slow request cannot use up another's deadline.
-	select {
-	case inFlight <- struct{}{}:
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-	defer func() { <-inFlight }()
 	resp, err := c.http.Do(req)
 	if err != nil {
 		if errors.Is(err, errRedirect) {
