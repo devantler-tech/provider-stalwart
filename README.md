@@ -198,13 +198,38 @@ forProvider:
 ```
 
 The provider looks the ID up on every reconcile. If no object or several match, the `Setting` reports
-an error, and writes and reloads nothing. A property cannot be in both `value` and `references`, and
-must be at the top level of the object. Each reference adds two requests to every read.
+an error, and writes and reloads nothing. A property must be at the top level of the object, and
+cannot be in both `value` and `references` unless the reference has a `placeholder`. Each reference
+adds two requests to every read.
+
+With `placeholder`, the ID goes inside a longer text. The property stays in `value`, and each place
+the placeholder appears in its texts gets the ID:
+
+```yaml
+forProvider:
+  object: Http
+  value:
+    allowedEndpoints:
+      match:
+        "0":
+          if: starts_with(path, '/jmap/upload/') && path != '/jmap/upload/ACCOUNT_ID/'
+          then: "403"
+      else: "200"
+  references:
+    - property: allowedEndpoints
+      placeholder: ACCOUNT_ID
+      object: Account
+      match:
+        name: alice
+```
+
+A placeholder is capital letters, digits and underscores. Choose one that appears nowhere else in the
+property. If it does not appear at all, the `Setting` reports an error and writes nothing.
 
 While a reference cannot be resolved, the `Setting` corrects none of its other properties either. To
 change one before the reference works again, take the entry out of `references`.
 
-Before you go back to a provider version without `match`, `references` or names with dots, take write access away
+Before you go back to a provider version without `match`, `references`, `placeholder` or names with dots, take write access away
 from each `Setting` that uses them, as described below, and make sure that none owes a reload: an
 older version ignores them and could send that reload without checking the object.
 

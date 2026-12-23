@@ -19,12 +19,23 @@ var (
 // A Reference fills one property with the ID the server gave an object.
 type Reference struct {
 	// Property is the name of the property to fill, at the top level of the
-	// object. It must not also be in value.
+	// object. Without a placeholder it must not also be in value.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=64
 	// +kubebuilder:validation:Pattern=`^[a-z][A-Za-z0-9]*$`
 	// +kubebuilder:validation:XValidation:rule="self != 'id'",message="the ID of the object itself cannot be set"
 	Property string `json:"property"`
+
+	// Placeholder puts the ID inside a longer text, such as the path in an
+	// expression, instead of filling the whole property. The property must
+	// then be in value, and each place this text appears in one of its texts,
+	// but not in a name, gets the ID. If it appears nowhere, nothing is
+	// written.
+	// +optional
+	// +kubebuilder:validation:MinLength=3
+	// +kubebuilder:validation:MaxLength=64
+	// +kubebuilder:validation:Pattern=`^[A-Z][A-Z0-9_]*$`
+	Placeholder string `json:"placeholder,omitempty"`
 
 	// Object is the type of the object whose ID is used, such as Domain.
 	// +kubebuilder:validation:MinLength=1
