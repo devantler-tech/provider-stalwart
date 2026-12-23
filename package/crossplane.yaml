@@ -3,13 +3,18 @@ kind: Provider
 metadata:
   name: provider-stalwart
   annotations:
-    meta.crossplane.io/source: github.com/devantler-tech/provider-stalwart
+    meta.crossplane.io/maintainer: Devantler Tech <https://devantler.tech>
+    meta.crossplane.io/source: https://github.com/devantler-tech/provider-stalwart
     meta.crossplane.io/license: Apache-2.0
-    meta.crossplane.io/description: |
-      A native Crossplane provider for the settings of a Stalwart mail
-      server. It manages the server's singleton settings objects through its
-      JMAP management API, with an API key from a Secret, and sends that key
-      only to the server its command line names.
+    meta.crossplane.io/description: Manage the settings of a Stalwart mail server as Kubernetes resources.
+    meta.crossplane.io/readme: |
+      A native Go Crossplane provider for the Stalwart mail server, version 1.x.
+      It manages the server's settings objects, so the mail server's
+      configuration can live in Git.
+
+      It authenticates with an API key from a Kubernetes Secret, and sends that
+      key only to the server its command line names. Installation and examples:
+      https://github.com/devantler-tech/provider-stalwart#readme
 spec:
   capabilities:
     - SafeStart
