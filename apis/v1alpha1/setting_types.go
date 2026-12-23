@@ -56,7 +56,9 @@ type SettingParameters struct {
 
 	// Match picks one object of a type that has several, such as
 	// {"name": "imaps"} for a NetworkListener: the one whose properties have
-	// exactly these texts. Leave it out for a singleton. The
+	// exactly these texts. A name with dots is a property inside another:
+	// {"certificate.filePath": "/etc/tls/tls.crt"} looks at filePath in the
+	// certificate object. Leave match out for a singleton. The
 	// provider looks for the object each time and never records the
 	// server's ID. If none matches, the object is created from match and
 	// value together, when the management policies allow Create. If several

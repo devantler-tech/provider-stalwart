@@ -43,7 +43,7 @@ const (
 	diffPending     = "a reload of the server's settings is pending"
 	errPath         = "spec.forProvider.value: a property name must not contain /: set a nested key inside its property's object"
 	errValue        = "spec.forProvider.value must be a JSON object of properties, without id"
-	errMatch        = "match must name at least one property, without id or a name with /"
+	errMatch        = "match must name at least one property, without id, a name with / or an empty part between dots, must not name both a property and a part of it, and must not look inside an expression's branches or a set"
 	errMany         = "more than one %s has the properties of match, so nothing was compared or written"
 	errReference    = "cannot resolve the reference for property %q"
 	errTwice        = "property %q is in both spec.forProvider.value and spec.forProvider.references, or in references twice"
@@ -391,10 +391,14 @@ func (e *external) set(ctx context.Context, cr *v1alpha1.Setting) error {
 // change is one write to the server.
 type change func(ctx context.Context) error
 
-// whenCreated returns the properties of an object made from match and want.
+// whenCreated returns the properties of an object made from match and want. It
+// puts want onto match as an update puts it onto a live object, so that a
+// value which would drop a nested property match names shows as a conflict.
 func whenCreated(match, want map[string]any) map[string]any {
 	properties := maps.Clone(match)
-	maps.Copy(properties, want)
+	for k, v := range want {
+		properties[k] = merge(k, v, match[k])
+	}
 	return properties
 }
 
@@ -597,19 +601,46 @@ func desired(v apiextensionsv1.JSON) (map[string]any, error) {
 }
 
 // matching checks and converts the spec's match, which must name at least one property:
-// an empty one would match every object.
+// an empty one would match every object. A name with dots becomes nested
+// objects: certificate.filePath is the filePath of the certificate object. It
+// may not look inside an object that is compared whole: a part of one never
+// equals it, so nothing would match and Create would make another object.
 func matching(m map[string]v1alpha1.MatchValue) (map[string]any, error) {
 	match := make(map[string]any, len(m))
 	for k, v := range m {
-		if k == "id" || strings.Contains(k, "/") {
+		path := strings.Split(k, ".")
+		if path[0] == "id" || strings.Contains(k, "/") || slices.Contains(path, "") || !nest(match, path, string(v)) {
 			return nil, errors.New(errMatch)
 		}
-		match[k] = string(v)
+		if slices.ContainsFunc(path[:len(path)-1], func(part string) bool { return replaced[part] }) {
+			return nil, errors.New(errMatch)
+		}
 	}
 	if len(match) == 0 {
 		return nil, errors.New(errMatch)
 	}
 	return match, nil
+}
+
+// nest sets the property at path in object, making the objects it is in. It
+// reports false if the path is taken, or runs through a text.
+func nest(object map[string]any, path []string, value string) bool {
+	last := len(path) - 1
+	for _, k := range path[:last] {
+		if object[k] == nil {
+			object[k] = map[string]any{}
+		}
+		inner, ok := object[k].(map[string]any)
+		if !ok {
+			return false
+		}
+		object = inner
+	}
+	if _, taken := object[path[last]]; taken {
+		return false
+	}
+	object[path[last]] = value
+	return true
 }
 
 // decode decodes one JSON value and keeps each number's digits, which a

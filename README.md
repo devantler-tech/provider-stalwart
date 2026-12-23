@@ -146,6 +146,23 @@ have exactly the texts `match` gives. Pick properties that identify it, such as
 `Setting` lose its object or pick another. The provider looks for the object on every reconcile and never records the ID
 the server gave it, so a rebuilt server needs no change to the `Setting`.
 
+Where only a property inside another one identifies the object, write its name with dots. This
+picks the certificate the server reads from that file:
+
+```yaml
+forProvider:
+  object: Certificate
+  match:
+    certificate.@type: File
+    certificate.filePath: /etc/tls/tls.crt
+  value: {}
+```
+
+Such a name cannot look inside an expression's branches or a set, which are compared whole. If
+`value` also gives `certificate` an `@type`, name the same one in `match`: a live object of another
+`@type` is replaced whole. The provider refuses a `value` that drops or changes a property `match`
+names.
+
 - If no object matches, the resource does not exist: `Create` makes it from `match` and `value`
   merged together, and an Observe-only `Setting` reports it as missing.
 - Changing an object that already exists takes `Update`. A `Setting` that may only create reports an
@@ -187,7 +204,7 @@ must be at the top level of the object. Each reference adds two requests to ever
 While a reference cannot be resolved, the `Setting` corrects none of its other properties either. To
 change one before the reference works again, take the entry out of `references`.
 
-Before you go back to a provider version without `match` or `references`, take write access away
+Before you go back to a provider version without `match`, `references` or names with dots, take write access away
 from each `Setting` that uses them, as described below, and make sure that none owes a reload: an
 older version ignores them and could send that reload without checking the object.
 
