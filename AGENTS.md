@@ -305,6 +305,7 @@ Repo-specific watch-list for the daily engineer:
   after bumping them and check the CRD diff.
 - **CI/CD health.** CI runs lint, `make generate` drift, unit tests, example validation, a local deploy
   and the package build; the release workflow publishes and signs the xpkg at
-  `ghcr.io/devantler-tech/provider-stalwart`. Keep both green; root-cause failures.
+  `ghcr.io/devantler-tech/provider-stalwart` and copies it unchanged to the Upbound Marketplace.
+  Keep both green; root-cause failures.
 - **Agent-file freshness.** Keep this `AGENTS.md` in sync with the layout, the validate commands, the
   assumptions and the generated-artifact list. Copilot reads `AGENTS.md` directly — don't let it drift.
