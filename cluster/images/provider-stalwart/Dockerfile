@@ -4,6 +4,7 @@ ARG TARGETOS
 ARG TARGETARCH
 
 COPY bin/$TARGETOS\_$TARGETARCH/provider /usr/local/bin/provider-stalwart
+COPY licenses /licenses
 
 USER 65532
 ENTRYPOINT ["provider-stalwart"]
