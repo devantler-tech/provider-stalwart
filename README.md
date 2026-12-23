@@ -227,7 +227,10 @@ A placeholder is capital letters, digits and underscores. Choose one that appear
 property. If it does not appear at all, the `Setting` reports an error and writes nothing.
 
 While a reference cannot be resolved, the `Setting` corrects none of its other properties either. To
-change one before the reference works again, take the entry out of `references`.
+change one before the reference works again, take the entry out of `references`. If it has a
+`placeholder`, take its property out of `value` in the same change: without the reference, the
+placeholder is ordinary text, and the provider would write it to the server as it is. The server
+keeps its last value for a property the spec leaves out.
 
 Before you go back to a provider version without `match`, `references`, `placeholder` or names with dots, take write access away
 from each `Setting` that uses them, as described below, and make sure that none owes a reload: an
