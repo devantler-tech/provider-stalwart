@@ -30,6 +30,13 @@ img.publish:
 img.build.shared:
 	@cp Dockerfile $(IMAGE_TEMP_DIR) || $(FAIL)
 	@cp -r $(OUTPUT_DIR)/bin/ $(IMAGE_TEMP_DIR)/bin || $(FAIL)
+	@# Collect the notices of every module in the provider. The tool runs on this machine, so it is built for it.
+	@env -u GOOS -u GOARCH GOBIN=$(IMAGE_TEMP_DIR)/tools go install github.com/google/go-licenses/v2@v2.0.1 || $(FAIL)
+	@cd $(ROOT_DIR) && GOROOT="$$(go env GOROOT)" GOOS=linux CGO_ENABLED=0 $(IMAGE_TEMP_DIR)/tools/go-licenses save ./cmd/provider \
+		--ignore github.com/devantler-tech --save_path $(IMAGE_TEMP_DIR)/licenses || $(FAIL)
+	@cp $(ROOT_DIR)/LICENSE $(IMAGE_TEMP_DIR)/licenses/LICENSE || $(FAIL)
+	@goroot="$$(go env GOROOT)"; cp "$$goroot/LICENSE" $(IMAGE_TEMP_DIR)/licenses/GO-LICENSE 2>/dev/null || \
+		cp "$$goroot/../LICENSE" $(IMAGE_TEMP_DIR)/licenses/GO-LICENSE || $(FAIL)
 	@docker buildx build $(BUILD_ARGS) \
 		--platform $(IMAGE_PLATFORMS) \
 		-t $(IMAGE) \
