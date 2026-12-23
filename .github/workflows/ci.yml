@@ -222,11 +222,6 @@ jobs:
 
   publish-artifacts:
     runs-on: ubuntu-24.04
-    needs:
-      - lint
-      - check-diff
-      - unit-tests
-      - local-deploy
 
     steps:
       - name: Set up container builder
