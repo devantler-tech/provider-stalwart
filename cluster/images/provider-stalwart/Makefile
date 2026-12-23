@@ -37,14 +37,16 @@ img.build.shared:
 	@cp $(ROOT_DIR)/LICENSE $(IMAGE_TEMP_DIR)/licenses/LICENSE || $(FAIL)
 	@goroot="$$(go env GOROOT)"; cp "$$goroot/LICENSE" $(IMAGE_TEMP_DIR)/licenses/GO-LICENSE 2>/dev/null || \
 		cp "$$goroot/../LICENSE" $(IMAGE_TEMP_DIR)/licenses/GO-LICENSE || $(FAIL)
-	@# Fail the build when a module in the provider has no notice.
-	@for binary in $(IMAGE_TEMP_DIR)/bin/linux_*/provider; do \
-		modules="$$(go version -m "$$binary" | awk '$$1 == "dep" && $$2 !~ /^github.com\/devantler-tech\// {print $$2}')"; \
-		[ -n "$$modules" ] || { echo "cannot read the modules in $$binary"; exit 1; }; \
-		for module in $$modules; do \
-			[ -n "$$(find "$(IMAGE_TEMP_DIR)/licenses/$$module" -type f 2>/dev/null)" ] || \
-				{ echo "no license notice for $$module"; exit 1; }; \
-		done; \
+	@# Fail the build when a module in the provider has no notice. A notice counts for the closest module above it.
+	@for platform in $(subst $(COMMA), ,$(subst /,_,$(IMAGE_PLATFORMS))); do \
+		{ go version -m $(IMAGE_TEMP_DIR)/bin/$$platform/provider && cd $(IMAGE_TEMP_DIR)/licenses && find . -type f; } | awk ' \
+			$$1 == "dep" && $$2 !~ "^github.com/devantler-tech/" { need[$$2]; count++ } \
+			/^\.\// { path = substr($$1, 3); while (sub("/[^/]*$$", "", path)) if (path in need) { have[path]; break } } \
+			END { \
+				for (module in need) if (!(module in have)) { print "no license notice for " module; missing = 1 } \
+				if (!count) print "cannot read the modules in the provider"; \
+				exit missing || !count \
+			}' || exit 1; \
 	done || $(FAIL)
 	@docker buildx build $(BUILD_ARGS) \
 		--platform $(IMAGE_PLATFORMS) \
