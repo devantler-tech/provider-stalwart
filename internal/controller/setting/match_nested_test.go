@@ -70,6 +70,21 @@ func TestANestedMatchIsPartOfTheObjectItCreates(t *testing.T) {
 	}
 }
 
+// TestAValueCanAddToTheObjectMatchLooksIn: both set properties of certificate.
+func TestAValueCanAddToTheObjectMatchLooksIn(t *testing.T) {
+	srv, c := certificates(t)
+	delete(srv.Keyed[certificateType], "c2")
+	cr := certificate(certificateName, `{"certificate": {"note": "x"}}`)
+	if _, err := ext(c).Create(context.Background(), cr); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	want := fileAt(certificateFile)
+	want["note"] = "x"
+	if got := srv.Keyed[certificateType]["n1"]["certificate"]; !reflect.DeepEqual(got, want) {
+		t.Errorf("created certificate %v, want %v", got, want)
+	}
+}
+
 func TestAReferenceCanMatchANestedProperty(t *testing.T) {
 	_, c := certificates(t)
 	cr := referring(`{}`, `{"certificate.filePath": "/etc/tls/tls.crt"}`)
@@ -98,6 +113,8 @@ func TestAnUnclearNestedMatchWritesNothing(t *testing.T) {
 		"an empty first part":         {`{".filePath": "x"}`, `{}`, errMatch},
 		"a name and a part of it":     {`{"certificate": "x", "certificate.filePath": "y"}`, `{}`, errMatch},
 		"a part of the ID":            {`{"id.x": "a"}`, `{}`, errMatch},
+		"a branch of an expression":   {`{"route.match.0.if": "true"}`, `{}`, errMatch},
+		"a member of a set":           {`{"bind.x": "true"}`, `{}`, errMatch},
 	} {
 		srv, c := certificates(t)
 		cr := certificate(tc.match, tc.value)

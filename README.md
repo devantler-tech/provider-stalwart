@@ -155,11 +155,13 @@ forProvider:
   match:
     certificate.@type: File
     certificate.filePath: /etc/tls/tls.crt
+  value: {}
 ```
 
-If `value` also gives `certificate` an `@type`, `match` must name the same one: another `@type`
-replaces the object, which would drop the property that `match` finds it by, so the provider
-refuses it.
+Such a name cannot look inside an expression's branches or a set, which are compared whole. If
+`value` also gives `certificate` an `@type`, name the same one in `match`: a live object of another
+`@type` is replaced whole. The provider refuses a `value` that drops or changes a property `match`
+names.
 
 - If no object matches, the resource does not exist: `Create` makes it from `match` and `value`
   merged together, and an Observe-only `Setting` reports it as missing.
