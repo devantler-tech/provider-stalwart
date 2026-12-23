@@ -14,6 +14,7 @@ import (
 	"maps"
 	"math/big"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -48,6 +49,8 @@ const (
 	errReference    = "cannot resolve the reference for property %q"
 	errTwice        = "property %q is in both spec.forProvider.value and spec.forProvider.references, or in references twice"
 	errMissing      = "no %s has the properties of match"
+	errPlaceholder  = "property %q in spec.forProvider.value does not contain the placeholder of its reference"
+	errObjectID     = "the ID the server gave the %s cannot be put inside a text"
 	errFull         = "no %s has the properties of match, and the server has %d or more, so the provider creates no more"
 	errConflict     = "spec.forProvider.value changes a property that spec.forProvider.match names: the object would no longer match"
 )
@@ -226,12 +229,18 @@ func (e *external) read(ctx context.Context, cr *v1alpha1.Setting) (want map[str
 	return want, &found{id: stalwart.SingletonID, properties: properties}, nil
 }
 
+// objectID is what JMAP allows as an ID. None of these characters can end or
+// change the text around it.
+var objectID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,255}$`)
+
 // resolve adds to want each property a reference fills, with the ID of the
-// object the reference picks. No such object is an error: the server gives
-// the ID, so there is nothing to compare or write without it.
+// object the reference picks, or puts that ID in place of the reference's
+// placeholder. No such object is an error: the server gives the ID, so there
+// is nothing to compare or write without it.
 func (e *external) resolve(ctx context.Context, references []v1alpha1.Reference, want map[string]any) error {
 	for _, r := range references {
-		if _, ok := want[r.Property]; ok {
+		_, inValue := want[r.Property]
+		if inValue && r.Placeholder == "" {
 			return errors.Errorf(errTwice, r.Property)
 		}
 		match, err := matching(r.Match)
@@ -245,9 +254,51 @@ func (e *external) resolve(ctx context.Context, references []v1alpha1.Reference,
 		if target == nil {
 			return errors.Wrapf(errors.Errorf(errMissing, r.Object), errReference, r.Property)
 		}
-		want[r.Property] = target.id
+		if want[r.Property], err = filled(want[r.Property], r, target.id); err != nil {
+			return err
+		}
 	}
 	return nil
+}
+
+// filled returns the value of the property a reference fills: the ID, or value
+// with the ID in place of the placeholder.
+func filled(value any, r v1alpha1.Reference, id string) (any, error) {
+	if r.Placeholder == "" {
+		return id, nil
+	}
+	if !objectID.MatchString(id) {
+		return nil, errors.Errorf(errObjectID, r.Object)
+	}
+	value, count := substituted(value, r.Placeholder, id)
+	if count == 0 {
+		return nil, errors.Errorf(errPlaceholder, r.Property)
+	}
+	return value, nil
+}
+
+// substituted returns value with id in place of placeholder in each of its
+// texts, and how many times it stood there. The keys of an object stay.
+func substituted(value any, placeholder, id string) (any, int) {
+	switch v := value.(type) {
+	case string:
+		return strings.ReplaceAll(v, placeholder, id), strings.Count(v, placeholder)
+	case map[string]any:
+		out, total := make(map[string]any, len(v)), 0
+		for k, inner := range v {
+			x, count := substituted(inner, placeholder, id)
+			out[k], total = x, total+count
+		}
+		return out, total
+	case []any:
+		out, total := make([]any, len(v)), 0
+		for i, inner := range v {
+			x, count := substituted(inner, placeholder, id)
+			out[i], total = x, total+count
+		}
+		return out, total
+	}
+	return value, 0
 }
 
 // matched returns the object the spec's match picks, or nil if there is none.
