@@ -57,7 +57,7 @@ CROSSPLANE_VERSION = 2.5.0
 # The CLI that builds the package. Never use a 1.x one: it drops
 # spec.capabilities when it rebuilds package/crossplane.yaml, and the package
 # then installs and reports Healthy but reconciles nothing.
-CROSSPLANE_CLI_VERSION ?= v2.5.0
+CROSSPLANE_CLI_VERSION ?= v2.5.1
 -include build/makelib/k8s_tools.mk
 
 # ====================================================================================
