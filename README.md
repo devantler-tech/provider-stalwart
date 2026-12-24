@@ -228,8 +228,9 @@ property. If it does not appear at all, the `Setting` reports an error and write
 
 While a reference cannot be resolved, the `Setting` corrects none of its other properties either. To
 change one before the reference works again, take the entry out of `references`. If it has a
-`placeholder`, take its property out of `value` in the same change: without the reference, the
-placeholder is ordinary text, and the provider would write it to the server as it is. The server
+`placeholder`, take its property out of `value`, or its entry out of `secretRefs`, in the same change:
+without the reference, the placeholder is ordinary text, and the provider would write it to the server
+as it is. The server
 keeps its last value for a property the spec leaves out.
 
 A property can also hold a private text that Stalwart takes only as it is, such as the user name of an
@@ -257,7 +258,7 @@ with a `placeholder`. Properties from the same Secret always come from one versi
 
 With `format: JSON`, the property gets the object or array the text holds. A reference with a
 `placeholder` can put an ID in it. This fills an account's aliases from a Secret that holds
-`{"0": {"name": "sales", "domainId": "MAIL_DOMAIN", "enabled": true, "description": null}}`:
+`{"0": {"name": "sales", "domainId": "MAIL_DOMAIN", "enable": true, "description": null}}`:
 
 ```yaml
 forProvider:
@@ -303,7 +304,8 @@ the branches themselves, so a branch the server has and the spec does not is a d
 change sends exactly the spec's branches. So is a set, which the management API writes as an
 object with the value `true` for each member, such as `{"10.0.0.1": true}`: a member the server
 has and the spec does not is a difference, and `{}` says the set must be empty. An account's `aliases`,
-an object keyed by number, are compared and replaced whole too. So a `Setting` that
+an object keyed by number, are compared and replaced whole too: a write removes every alias the spec
+does not name, so let one `Setting` name them all. So a `Setting` that
 manages a set must name every member: a write removes the others. The provider knows these sets by
 name: `acceptedAudiences`, `bind`, `defaultAdminRoleIds`, `defaultUserRoleIds`,
 `disabledPermissions`, `enabledPermissions`, `events`, `grantTypes`, `key`, `mxHosts`,

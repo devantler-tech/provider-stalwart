@@ -30,8 +30,8 @@ type Reference struct {
 	// expression, instead of filling the whole property. The property must
 	// then be in value or secretRefs, and each place this text appears in one of its texts,
 	// but not in a name, gets the ID. If it appears nowhere, nothing is
-	// written. Take the property out of value together with this reference:
-	// without it, the placeholder is written as it is.
+	// written. Take the property out of value or secretRefs together with
+	// this reference: without it, the placeholder is written as it is.
 	// +optional
 	// +kubebuilder:validation:MinLength=3
 	// +kubebuilder:validation:MaxLength=64
