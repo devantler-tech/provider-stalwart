@@ -162,9 +162,17 @@ func TestRedirectsAreRefused(t *testing.T) {
 	}
 }
 
+// answer writes v as the JSON body of a response.
+func answer(t *testing.T, w http.ResponseWriter, v map[string]any) {
+	t.Helper()
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		t.Errorf("cannot write the answer: %v", err)
+	}
+}
+
 func TestAnswersToOtherCallsAreRefused(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{responses: []any{
+		answer(t, w, map[string]any{responses: []any{
 			// A valid answer in every way but its method.
 			[]any{"x:Other/get", map[string]any{"list": []any{map[string]any{"id": "singleton"}}}, "c"},
 		}})
@@ -207,7 +215,7 @@ func TestRefusalWithoutTypeIsNotASetError(t *testing.T) {
 		"not JSON": "not an object",
 	} {
 		err := updateHTTP(t, func(w http.ResponseWriter, _ *http.Request) {
-			_ = json.NewEncoder(w).Encode(map[string]any{responses: []any{
+			answer(t, w, map[string]any{responses: []any{
 				[]any{"x:Http/set", map[string]any{"notUpdated": map[string]any{"singleton": refusal}}, "c"},
 			}})
 		})
@@ -244,7 +252,7 @@ func TestAnHTTPErrorTheServerFinishedIsAnAnswer(t *testing.T) {
 // which may have stored it, must not become one.
 func TestAnAnswerThatBothConfirmsAndRefusesIsNotARefusal(t *testing.T) {
 	err := updateHTTP(t, func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{responses: []any{
+		answer(t, w, map[string]any{responses: []any{
 			[]any{"x:Http/set", map[string]any{
 				"updated":    map[string]any{"singleton": nil},
 				"notUpdated": map[string]any{"singleton": map[string]any{"type": "invalidProperties"}},
@@ -272,7 +280,7 @@ func TestAnUpdateIsConfirmedOnlyByNullOrAnObject(t *testing.T) {
 		"an array":  {[]any{}, false},
 	} {
 		err := updateHTTP(t, func(w http.ResponseWriter, _ *http.Request) {
-			_ = json.NewEncoder(w).Encode(map[string]any{responses: []any{
+			answer(t, w, map[string]any{responses: []any{
 				[]any{"x:Http/set", map[string]any{"updated": map[string]any{stalwart.SingletonID: tc.ack}}, "c"},
 			}})
 		})
@@ -288,7 +296,7 @@ func TestAnUpdateIsConfirmedOnlyByNullOrAnObject(t *testing.T) {
 func TestAReloadWithoutAnActionIDIsNotConfirmed(t *testing.T) {
 	for name, created := range map[string]any{"null": nil, "no id": map[string]any{}} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			_ = json.NewEncoder(w).Encode(map[string]any{responses: []any{
+			answer(t, w, map[string]any{responses: []any{
 				[]any{"x:Action/set", map[string]any{"created": map[string]any{"reload": created}}, "c"},
 			}})
 		}))
@@ -328,7 +336,7 @@ func TestARefusedRequestNamesItsProblemTypeAndNothingElse(t *testing.T) {
 // one without an ID, must not become one.
 func TestACreateThatIsBothConfirmedAndRefusedIsNotARefusal(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{responses: []any{
+		answer(t, w, map[string]any{responses: []any{
 			[]any{"x:NetworkListener/set", map[string]any{
 				"created":    map[string]any{"new": map[string]any{}},
 				"notCreated": map[string]any{"new": map[string]any{"type": "validationFailed"}},
