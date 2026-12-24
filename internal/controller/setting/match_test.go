@@ -94,6 +94,10 @@ func TestAMissingObjectIsReportedAndOnlyCreateMakesIt(t *testing.T) {
 		t.Fatalf("Observe = %+v, %v, want a missing object", obs, err)
 	}
 	cr.SetManagementPolicies(xpv2.ManagementPolicies{xpv2.ManagementActionObserve, xpv2.ManagementActionUpdate})
+	// The reconciler does not call Update for a missing object, so Observe reports it.
+	if _, err := ext(c).Observe(ctx, cr); err == nil {
+		t.Fatal("Observe of a missing object that may not be made: want an error")
+	}
 	if _, err := ext(c).Update(ctx, cr); err == nil || slices.Contains(srv.Calls, listenerSet) {
 		t.Fatalf("Update alone of a missing object: error %v, calls %v, want an error and no write", err, srv.Calls)
 	}

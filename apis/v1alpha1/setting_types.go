@@ -168,9 +168,9 @@ type SettingObservation struct {
 	// object until a reload of the server's settings succeeds: until then
 	// the server may still serve its old settings. While it is true, the
 	// Setting is not up to date, and the provider reloads again as long as
-	// the management policies let it write: Update, or for a Setting with
-	// match or without an external name also Create. An Observe-only
-	// Setting keeps the mark but never reloads.
+	// the management policies let it write: Update for a Setting with an
+	// external name, Create for one with match or without an external name.
+	// An Observe-only Setting keeps the mark but never reloads.
 	ReloadPending bool `json:"reloadPending,omitempty"`
 }
 

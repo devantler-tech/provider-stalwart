@@ -202,8 +202,8 @@ the provider asks the server to reload its settings (`ReloadSettings`), as Stalw
 documentation says an apply should end. Until a reload succeeds,
 `status.atProvider.reloadPending` is `true` and the `Setting` is not up to date, so the provider
 keeps trying to reload, even once the stored values match the spec,
-as long as the management policies let it write (`Update`, or for a `Setting` with `match` or
-without an external name also `Create`). An Observe-only `Setting` never sends a reload. To take write access away,
+as long as the management policies let it write (`Update` for a `Setting` with an external name,
+`Create` for one with `match` or without an external name). An Observe-only `Setting` never sends a reload. To take write access away,
 change the policies first, wait until the `Synced` condition's `observedGeneration` equals the
 `Setting`'s `metadata.generation`, and only then check `reloadPending`. The provider never
 reconciles one `Setting` twice at once, so by then no reconcile that could still write is running.
@@ -297,7 +297,9 @@ Every server has every singleton, so nothing is created: `Create` sets the prope
 and records the external name; adopting a singleton that already has the spec's values writes
 nothing. To only observe one, with `spec.managementPolicies: [Observe]`, set its
 `crossplane.io/external-name` annotation yourself, to the object type. Without it, the provider
-reads the live values but reports that the object does not exist. The provider always enforces
+reads the live values but reports that the object does not exist. When the policies allow `Update` but
+not `Create`, the annotation is required: without it nothing is written, and the `Setting` shows an
+error that says so. The provider always enforces
 management policies and has no flag to turn them off: without them, Crossplane would write even for
 an Observe-only `Setting`.
 

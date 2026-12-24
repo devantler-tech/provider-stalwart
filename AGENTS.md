@@ -161,8 +161,8 @@ defaults to off, so no informer brings other Secrets into its memory.
     (`TestAReadThatStallsLeavesTimeForAnOwedReload`). Otherwise, as for an Observe-only `Setting`,
     it still reads, lists the differing properties and reports a read error. For a `Setting` with an
     external name that method is `Update`: the managed reconciler calls `Create` only for a missing
-    resource. For one without, it calls `Create` when allowed and otherwise goes on to `Update`, so
-    either counts. `Create` also counts with `match`, since it may have made the object: `Observe`
+    resource. For one without, it is `Create` alone, as the reconciler never calls `Update` for a
+    missing resource. `Create` also counts with `match`, since it may have made the object: `Observe`
     then reports it missing, and `Create` sends the reload
     (`TestCreateAloneFinishesItsReload`). Without `Update` it changes no object that exists, and if
     that object differs it sends no reload either, which would activate values the spec has
@@ -241,6 +241,8 @@ defaults to off, so no informer brings other Secrets into its memory.
   turn it off: without it the managed reconciler ignores the policies and writes even for an
   Observe-only `Setting`.
 - **The annotation says the object is managed.** With `[Observe]` and no external name, `Observe` reads the live values but reports that the object does not exist;
+  when the policies allow `Update` but not `Create`, it is an error, because the managed reconciler
+  never calls `Update` for a missing object (`TestObserveRefusesWhatNothingWouldEnforce`);
   an external name other than the object type is an error. `TestObserveBeforeCreateReportsTheObjectMissing`
   and `TestRefusals` guard it.
 

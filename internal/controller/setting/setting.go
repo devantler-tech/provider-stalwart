@@ -38,6 +38,7 @@ import (
 
 const (
 	errExternalName = "the crossplane.io/external-name annotation is not this Setting's spec.forProvider.object %q"
+	errUnnamed      = "nothing is written: spec.managementPolicies allows Update but not Create, so set the crossplane.io/external-name annotation to %q"
 	errGet          = "cannot get the %s settings"
 	errLive         = "the server sent a %s setting that is not JSON"
 	errUpdate       = "cannot update the %s settings"
@@ -146,12 +147,12 @@ func (e *external) Observe(ctx context.Context, cr *v1alpha1.Setting) (managed.E
 	}
 	if live == nil {
 		cr.Status.AtProvider = v1alpha1.SettingObservation{ReloadPending: pending}
-		return managed.ExternalObservation{}, nil
+		return managed.ExternalObservation{}, unenforced(cr, errMissing)
 	}
 	differs := differing(want, live.properties)
 	cr.Status.AtProvider = v1alpha1.SettingObservation{Differs: differs, ReloadPending: pending}
 	if meta.GetExternalName(cr) == "" {
-		return managed.ExternalObservation{}, nil
+		return managed.ExternalObservation{}, unenforced(cr, errUnnamed)
 	}
 	cr.SetConditions(xpv2.Available())
 	return managed.ExternalObservation{
@@ -159,6 +160,16 @@ func (e *external) Observe(ctx context.Context, cr *v1alpha1.Setting) (managed.E
 		ResourceUpToDate: len(differs) == 0 && !pending,
 		Diff:             diff(differs, pending),
 	}, held(cr, differs)
+}
+
+// unenforced returns the error msg for a Setting that Observe reports missing
+// when only Update may write it. The reconciler never calls Update for a
+// missing object: it would mark the Setting Synced though nothing enforces it.
+func unenforced(cr *v1alpha1.Setting, msg string) error {
+	if allowed(cr, xpv2.ManagementActionUpdate) && !allowed(cr, xpv2.ManagementActionCreate) {
+		return errors.Errorf(msg, cr.Spec.ForProvider.Object)
+	}
+	return nil
 }
 
 // held is the error for a keyed object that differs under policies that let
@@ -639,11 +650,11 @@ func (e *external) readLeavingTime(ctx context.Context, cr *v1alpha1.Setting) (w
 // mayWrite reports whether the managed reconciler will call a method that
 // sends a reload cr owes. For a Setting with an external name that is Update:
 // the reconciler calls Create only for a missing resource. For one without,
-// it calls Create when the policies allow it and otherwise goes on to Update,
-// so either counts. Create also counts for a keyed object, which it may have
-// made: Observe then reports it missing, so that Create finishes the reload.
+// it is Create alone: the reconciler never calls Update for a missing
+// resource. Create also counts for a keyed object, which it may have made:
+// Observe then reports it missing, so that Create finishes the reload.
 func mayWrite(cr *v1alpha1.Setting) bool {
-	if allowed(cr, xpv2.ManagementActionUpdate) {
+	if meta.GetExternalName(cr) != "" && allowed(cr, xpv2.ManagementActionUpdate) {
 		return true
 	}
 	creates := meta.GetExternalName(cr) == "" || cr.Spec.ForProvider.Match != nil
