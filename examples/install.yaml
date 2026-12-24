@@ -1,5 +1,5 @@
 ---
-# Installs the provider. Renovate keeps the version at the latest release.
+# Installs the provider. Renovate proposes each new release once a week.
 #
 # The provider sends its API keys to one Stalwart server only: the one its
 # --server-url argument names, set here through a DeploymentRuntimeConfig. A

@@ -31,7 +31,7 @@ kubectl apply -f install.yaml
 kubectl get providers.pkg.crossplane.io provider-stalwart
 ```
 
-The provider is ready when the second command shows `INSTALLED` and `HEALTHY` as `True` and its
+The provider is ready when the last command shows `INSTALLED` and `HEALTHY` as `True` and its
 pod stays `Ready` without restarting.
 
 The provider sends its API keys to one server only: the one its required `--server-url` argument
