@@ -48,7 +48,7 @@ const (
 	diffPending     = "a reload of the server's settings is pending"
 	errPath         = "spec.forProvider.value: a property name must not contain /: set a nested key inside its property's object"
 	errValue        = "spec.forProvider.value must be a JSON object of properties, without id"
-	errMatch        = "match must name at least one property, without id, a name with / or an empty part between dots, must not name both a property and a part of it, and must not look inside an expression's branches or a set"
+	errMatch        = "match must name at least one property, without id, a name with / or an empty part between dots, must not name both a property and a part of it, and must not look inside an expression's branches, a set or an account's aliases"
 	errMany         = "more than one %s has the properties of match, so nothing was compared or written"
 	errReference    = "cannot resolve the reference for property %q"
 	errTwice        = "property %q is in more than one of spec.forProvider.value, references and secretRefs, or twice in one of them"

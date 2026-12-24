@@ -115,6 +115,7 @@ func TestAnUnclearNestedMatchWritesNothing(t *testing.T) {
 		"a part of the ID":            {`{"id.x": "a"}`, `{}`, errMatch},
 		"a branch of an expression":   {`{"route.match.0.if": "true"}`, `{}`, errMatch},
 		"a member of a set":           {`{"bind.x": "true"}`, `{}`, errMatch},
+		"an alias by its number":      {`{"aliases.0.name": "sales"}`, `{}`, errMatch},
 	} {
 		srv, c := certificates(t)
 		cr := certificate(tc.match, tc.value)

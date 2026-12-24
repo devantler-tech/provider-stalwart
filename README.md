@@ -158,7 +158,7 @@ forProvider:
   value: {}
 ```
 
-Such a name cannot look inside an expression's branches or a set, which are compared whole. If
+Such a name cannot look inside an expression's branches, a set or an account's aliases, which are compared whole. If
 `value` also gives `certificate` an `@type`, name the same one in `match`: a live object of another
 `@type` is replaced whole. The provider refuses a `value` that drops or changes a property `match`
 names.
