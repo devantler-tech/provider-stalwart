@@ -160,6 +160,24 @@
       "matchPackageNames": ["k8s.io{/,}**", "sigs.k8s.io{/,}**"]
     },
     {
+      // Look up patch and minor updates of these libraries separately, so a patch
+      // is still proposed while the rule below holds back a newer minor version.
+      "matchDatasources": ["go"],
+      "matchManagers": ["gomod"],
+      "matchPackageNames": ["k8s.io{/,}**"],
+      "separateMinorPatch": true
+    },
+    {
+      // controller-runtime compiles only with the Kubernetes minor version it was
+      // built for, and its own update raises these libraries to that version. So
+      // they get no minor or major update of their own, except a security update.
+      "matchDatasources": ["go"],
+      "matchManagers": ["gomod"],
+      "matchUpdateTypes": ["major", "minor"],
+      "matchPackageNames": ["k8s.io{/,}**"],
+      "enabled": false
+    },
+    {
       // We want dedicated PRs for each bump to non-kubernetes Go dependencies, but
       // only if there are known vulnerabilities in the current version.
       "matchDatasources": ["go"],
