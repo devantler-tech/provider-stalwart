@@ -639,11 +639,11 @@ func (e *external) readLeavingTime(ctx context.Context, cr *v1alpha1.Setting) (w
 // mayWrite reports whether the managed reconciler will call a method that
 // sends a reload cr owes. For a Setting with an external name that is Update:
 // the reconciler calls Create only for a missing resource. For one without,
-// it calls Create when the policies allow it and otherwise goes on to Update,
-// so either counts. Create also counts for a keyed object, which it may have
-// made: Observe then reports it missing, so that Create finishes the reload.
+// it is Create alone: the reconciler never calls Update for a missing
+// resource. Create also counts for a keyed object, which it may have made:
+// Observe then reports it missing, so that Create finishes the reload.
 func mayWrite(cr *v1alpha1.Setting) bool {
-	if allowed(cr, xpv2.ManagementActionUpdate) {
+	if meta.GetExternalName(cr) != "" && allowed(cr, xpv2.ManagementActionUpdate) {
 		return true
 	}
 	creates := meta.GetExternalName(cr) == "" || cr.Spec.ForProvider.Match != nil

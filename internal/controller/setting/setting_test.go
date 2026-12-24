@@ -518,7 +518,7 @@ func TestAPendingReloadReportsAFailedReadWhenItCannotWrite(t *testing.T) {
 		"observe only":                      {named: true, policies: xpv2.ManagementPolicies{o}, wantErr: true},
 		"existing, create but no update":    {named: true, policies: xpv2.ManagementPolicies{o, cr8}, wantErr: true},
 		"missing, observe only":             {named: false, policies: xpv2.ManagementPolicies{o}, wantErr: true},
-		"missing, update but no create":     {named: false, policies: xpv2.ManagementPolicies{o, up}},
+		"missing, update but no create":     {named: false, policies: xpv2.ManagementPolicies{o, up}, wantErr: true},
 		"existing, update":                  {named: true, policies: xpv2.ManagementPolicies{o, up}},
 		"missing, create":                   {named: false, policies: xpv2.ManagementPolicies{o, cr8}},
 		"existing, all":                     {named: true, policies: xpv2.ManagementPolicies{xpv2.ManagementActionAll}},
