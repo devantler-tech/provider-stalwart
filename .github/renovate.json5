@@ -110,6 +110,14 @@
   "vulnerabilityAlerts": {"enabled": true},
   "packageRules": [
     {
+      // The base image has no release date, so the seven-day wait would hold its
+      // updates forever. Its pull requests are never merged automatically.
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["gcr.io/distroless/static"],
+      "minimumReleaseAge": "0 days",
+      "automerge": false
+    },
+    {
       // We need to ignore k8s.io/client-go older versions as they switched to
       // semantic version and old tags are still available in the repo.
       "matchDatasources": ["go"],
