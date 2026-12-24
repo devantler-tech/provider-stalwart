@@ -4,6 +4,10 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # A prefix that never publishes a release.
+    commit-message:
+      prefix: ci
+      include: scope
     cooldown:
       default-days: 7
       # Our own actions and workflows need no waiting period.
