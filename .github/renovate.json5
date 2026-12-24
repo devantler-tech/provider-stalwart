@@ -106,9 +106,26 @@
       "depNameTemplate": "crossplane/crossplane"
     }
   ],
+  // The install example names a release of this provider. Follow our own releases,
+  // so the documented install command always installs a version that exists.
+  // The recommended preset ignores every examples folder, so clear that list here.
+  "crossplane": {
+    "managerFilePatterns": ["/^examples/install\\.yaml$/"],
+    "ignorePaths": []
+  },
   // PackageRules disabled below should be enabled in case of vulnerabilities
   "vulnerabilityAlerts": {"enabled": true},
   "packageRules": [
+    {
+      // Our own package has no release date on ghcr.io, so the seven-day wait would
+      // hold its updates forever. Once a week is enough for the install example.
+      "matchManagers": ["crossplane"],
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["ghcr.io/devantler-tech/provider-stalwart"],
+      "minimumReleaseAge": "0 days",
+      "schedule": ["* 0-5 * * 1"],
+      "automerge": false
+    },
     {
       // The base image has no release date, so the seven-day wait would hold its
       // updates forever. Its pull requests are never merged automatically.

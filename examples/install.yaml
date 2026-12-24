@@ -1,5 +1,5 @@
 ---
-# Installs the provider. Replace the tag with a released version.
+# Installs the provider. Renovate keeps the version at the latest release.
 #
 # The provider sends its API keys to one Stalwart server only: the one its
 # --server-url argument names, set here through a DeploymentRuntimeConfig. A
@@ -15,7 +15,7 @@ kind: Provider
 metadata:
   name: provider-stalwart
 spec:
-  package: ghcr.io/devantler-tech/provider-stalwart:v0.1.0
+  package: ghcr.io/devantler-tech/provider-stalwart:v1.7.2
   runtimeConfigRef:
     name: provider-stalwart
 ---
