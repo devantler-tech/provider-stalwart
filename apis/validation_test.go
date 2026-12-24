@@ -274,6 +274,13 @@ func TestValidation(t *testing.T) {
 			manifest: `{kind: Setting, spec: {forProvider: {object: SystemSettings, value: {}, references: [{property: id, object: Domain, match: {name: a}}]}}}`,
 			wantErr:  "the ID of the object itself cannot be set",
 		},
+		"SettingSecretRef": {
+			manifest: `{kind: Setting, spec: {forProvider: {object: MtaRoute, match: {name: a}, value: {}, secretRefs: [{property: authUsername, name: login, key: username}]}}}`,
+		},
+		"SettingSecretRefToOwnID": {
+			manifest: `{kind: Setting, spec: {forProvider: {object: MtaRoute, match: {name: a}, value: {}, secretRefs: [{property: id, name: login, key: username}]}}}`,
+			wantErr:  "the ID of the object itself cannot be set",
+		},
 		"SettingReferenceEmptyMatch": {
 			manifest: `{kind: Setting, spec: {forProvider: {object: SystemSettings, value: {}, references: [{property: a, object: Domain, match: {}}]}}}`,
 			wantErr:  "at least 1 properties",

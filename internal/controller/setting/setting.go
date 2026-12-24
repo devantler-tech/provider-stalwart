@@ -18,14 +18,18 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/controller"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/meta"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/reconciler/managed"
 	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
+	corev1 "k8s.io/api/core/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/devantler-tech/provider-stalwart/apis/v1alpha1"
 	"github.com/devantler-tech/provider-stalwart/internal/clients/stalwart"
@@ -47,7 +51,9 @@ const (
 	errMatch        = "match must name at least one property, without id, a name with / or an empty part between dots, must not name both a property and a part of it, and must not look inside an expression's branches or a set"
 	errMany         = "more than one %s has the properties of match, so nothing was compared or written"
 	errReference    = "cannot resolve the reference for property %q"
-	errTwice        = "property %q is in both spec.forProvider.value and spec.forProvider.references, or in references twice"
+	errTwice        = "property %q is in more than one of spec.forProvider.value, references and secretRefs, or twice in one of them"
+	errSecret       = "cannot read the Secret for property %q"
+	errSecretKey    = "the Secret for property %q has no text under the key its secretRef names"
 	errMissing      = "no %s has the properties of match"
 	errPlaceholder  = "property %q in spec.forProvider.value does not contain the placeholder of its reference"
 	errObjectID     = "the ID the server gave the %s cannot be put inside a text"
@@ -83,7 +89,7 @@ func SetupGated(mgr ctrl.Manager, o controller.Options, s stalwart.Settings) err
 				Usage:    reconciler.NewUsageTracker(mgr.GetClient()),
 				Settings: s,
 				External: func(c *stalwart.Client) managed.TypedExternalClient[*v1alpha1.Setting] {
-					return NewExternal(c, func(ctx context.Context, cr *v1alpha1.Setting) error {
+					return NewExternal(c, mgr.GetClient(), func(ctx context.Context, cr *v1alpha1.Setting) error {
 						return mgr.GetClient().Status().Update(ctx, cr)
 					})
 				},
@@ -95,15 +101,17 @@ func SetupGated(mgr ctrl.Manager, o controller.Options, s stalwart.Settings) err
 // SaveStatus writes a Setting's status to the Kubernetes API.
 type SaveStatus func(ctx context.Context, cr *v1alpha1.Setting) error
 
-// NewExternal returns the external client of Settings. It saves the status
-// through save before every write to the server.
-func NewExternal(c *stalwart.Client, save SaveStatus) managed.TypedExternalClient[*v1alpha1.Setting] {
-	return &external{client: c, save: save}
+// NewExternal returns the external client of Settings. It reads the Secrets of
+// secretRefs through secrets, and saves the status through save before every
+// write to the server.
+func NewExternal(c *stalwart.Client, secrets client.Reader, save SaveStatus) managed.TypedExternalClient[*v1alpha1.Setting] {
+	return &external{client: c, secrets: secrets, save: save}
 }
 
 // external is connected once per reconcile.
 type external struct {
-	client *stalwart.Client
+	client  *stalwart.Client
+	secrets client.Reader
 	// save writes the status before a write to the server, so that the
 	// pending reload mark survives a crash during the write.
 	save SaveStatus
@@ -214,6 +222,9 @@ func (e *external) read(ctx context.Context, cr *v1alpha1.Setting) (want map[str
 	if err := e.resolve(ctx, p.References, want); err != nil {
 		return nil, nil, err
 	}
+	if err := e.fromSecrets(ctx, cr.GetNamespace(), p.SecretRefs, want); err != nil {
+		return nil, nil, err
+	}
 	if p.Match != nil {
 		live, err = e.matched(ctx, p, want)
 		return want, live, err
@@ -257,6 +268,33 @@ func (e *external) resolve(ctx context.Context, references []v1alpha1.Reference,
 		if want[r.Property], err = filled(want[r.Property], r, target.id); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// fromSecrets adds to want each property a secretRef fills, with the text from
+// that key of the Secret, which is always in the Setting's own namespace. Each
+// Secret is read once, so that properties from one Secret always come from the
+// same version of it. The errors never hold the text.
+func (e *external) fromSecrets(ctx context.Context, namespace string, refs []v1alpha1.SecretRef, want map[string]any) error {
+	read := make(map[string]*corev1.Secret, len(refs))
+	for _, r := range refs {
+		if _, taken := want[r.Property]; taken {
+			return errors.Errorf(errTwice, r.Property)
+		}
+		secret := read[r.Name]
+		if secret == nil {
+			secret = &corev1.Secret{}
+			if err := e.secrets.Get(ctx, types.NamespacedName{Namespace: namespace, Name: r.Name}, secret); err != nil {
+				return errors.Wrapf(err, errSecret, r.Property)
+			}
+			read[r.Name] = secret
+		}
+		text := secret.Data[r.Key]
+		if len(text) == 0 || !utf8.Valid(text) {
+			return errors.Errorf(errSecretKey, r.Property)
+		}
+		want[r.Property] = string(text)
 	}
 	return nil
 }
@@ -495,12 +533,12 @@ func (e *external) plan(ctx context.Context, cr *v1alpha1.Setting) (change, erro
 	return e.changes(cr, want, live)
 }
 
-// looksUp reports whether the spec finds an object by its properties. While
-// that fails, it is not known that the stored object is the one the spec
-// describes, so a reload could activate values the spec no longer has: an
-// owed reload waits until every object is found and right.
+// looksUp reports whether the spec finds an object by its properties, or takes
+// a text from a Secret. While that fails, it is not known that the stored
+// object is the one the spec describes, so a reload could activate values the
+// spec no longer has: an owed reload waits until everything is found and right.
 func looksUp(p v1alpha1.SettingParameters) bool {
-	return p.Match != nil || len(p.References) != 0
+	return p.Match != nil || len(p.References) != 0 || len(p.SecretRefs) != 0
 }
 
 // write is set's work, done while it holds the writes lock.
