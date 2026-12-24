@@ -232,7 +232,36 @@ change one before the reference works again, take the entry out of `references`.
 placeholder is ordinary text, and the provider would write it to the server as it is. The server
 keeps its last value for a property the spec leaves out.
 
-Before you go back to a provider version without `match`, `references`, `placeholder` or names with dots, take write access away
+A property can also hold a private text that Stalwart takes only as it is, such as the user name of an
+outbound relay. `secretRefs` fills it from a Secret in the `Setting`'s own namespace:
+
+```yaml
+forProvider:
+  object: MtaRoute
+  match:
+    name: relay
+  value:
+    authSecret:
+      "@type": EnvironmentVariable
+      variableName: RELAY_PASSWORD
+  secretRefs:
+    - property: authUsername
+      name: relay-login
+      key: username
+```
+
+The provider reads the Secret on every reconcile, so a new text is written at the next poll. If the
+Secret or key is missing, or the text is empty, the `Setting` reports an error, and writes and reloads
+nothing. The property must be at the top level of the object and in neither `value` nor `references`.
+The text is used whole, a line break at its end included, and never shows in the status, events or
+logs. Do not use this for a password or key: Stalwart hides those when they are read, so the property
+would always differ. It takes them from an environment variable or file instead, as above.
+
+Whoever can write such a `Setting` can make the provider send any Secret text of that namespace to the
+Stalwart server, and see whether it equals a stored value, even without the right to read the Secret.
+So let only those who may use every Secret in a namespace write `Setting`s there.
+
+Before you go back to a provider version without `match`, `references`, `secretRefs`, `placeholder` or names with dots, take write access away
 from each `Setting` that uses them, as described below, and make sure that none owes a reload: an
 older version ignores them and could send that reload without checking the object.
 

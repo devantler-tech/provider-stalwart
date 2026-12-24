@@ -373,7 +373,7 @@ const cors = "usePermissiveCors"
 // ext builds the external client as Setup does, with a status save that
 // always succeeds.
 func ext(c *stalwart.Client) managed.TypedExternalClient[*v1alpha1.Setting] {
-	return NewExternal(c, func(context.Context, *v1alpha1.Setting) error { return nil })
+	return NewExternal(c, nil, func(context.Context, *v1alpha1.Setting) error { return nil })
 }
 
 // TestTheMarkIsSavedBeforeTheWrite stands in for a crash right after the
@@ -391,7 +391,7 @@ func TestTheMarkIsSavedBeforeTheWrite(t *testing.T) {
 		return nil
 	}
 	srv.FailReload = true
-	_, _ = NewExternal(c, save).Update(ctx, setting("Http", `{"usePermissiveCors": true}`, true))
+	_, _ = NewExternal(c, nil, save).Update(ctx, setting("Http", `{"usePermissiveCors": true}`, true))
 	if saved == nil || !saved.Status.AtProvider.ReloadPending {
 		t.Fatal("no pending reload was saved before the write")
 	}
@@ -409,7 +409,7 @@ func TestNothingIsWrittenWhenTheMarkCannotBeSaved(t *testing.T) {
 	srv, c := controllertest.Client(t)
 	cr := setting("Http", `{"usePermissiveCors": true}`, true)
 	fail := func(context.Context, *v1alpha1.Setting) error { return errors.New("conflict") }
-	_, err := NewExternal(c, fail).Update(context.Background(), cr)
+	_, err := NewExternal(c, nil, fail).Update(context.Background(), cr)
 	if err == nil || slices.Contains(srv.Calls, "x:Http/set") || srv.Reloads != 0 || cr.Status.AtProvider.ReloadPending {
 		t.Errorf("Update = %v, calls %v, reloads %d, pending %t; want an error and nothing written", err, srv.Calls, srv.Reloads, cr.Status.AtProvider.ReloadPending)
 	}
@@ -424,7 +424,7 @@ func TestAnOwedReloadWaitsWhenTheNewMarkCannotBeSaved(t *testing.T) {
 	cr := setting("Http", `{"usePermissiveCors": true}`, true)
 	cr.Status.AtProvider.ReloadPending = true
 	fail := func(context.Context, *v1alpha1.Setting) error { return errors.New("conflict") }
-	_, err := NewExternal(c, fail).Update(context.Background(), cr)
+	_, err := NewExternal(c, nil, fail).Update(context.Background(), cr)
 	if err == nil || slices.Contains(srv.Calls, "x:Http/set") || srv.Reloads != 0 || !cr.Status.AtProvider.ReloadPending {
 		t.Errorf("Update = %v, calls %v, reloads %d, pending %t; want an error, no write, no reload and the mark kept", err, srv.Calls, srv.Reloads, cr.Status.AtProvider.ReloadPending)
 	}
@@ -480,7 +480,7 @@ func TestACreateSavesTheMarkItClears(t *testing.T) {
 				stored = *cr.Status.DeepCopy()
 				return nil
 			}
-			_, err := NewExternal(c, save).Create(context.Background(), cr)
+			_, err := NewExternal(c, nil, save).Create(context.Background(), cr)
 			if (err != nil) != tc.wantErr || srv.Reloads != tc.wantReloads || slices.Contains(srv.Calls, "x:Http/set") != tc.wantHTTPWrite {
 				t.Fatalf("Create = %v, reloads %d, calls %v", err, srv.Reloads, srv.Calls)
 			}

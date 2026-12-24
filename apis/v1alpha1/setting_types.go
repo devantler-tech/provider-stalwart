@@ -51,6 +51,28 @@ type Reference struct {
 	Match map[string]MatchValue `json:"match"`
 }
 
+// A SecretRef fills one property with a text from a Secret.
+type SecretRef struct {
+	// Property is the name of the property to fill, at the top level of the
+	// object. It must not also be in value or references.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=64
+	// +kubebuilder:validation:Pattern=`^[a-z][A-Za-z0-9]*$`
+	// +kubebuilder:validation:XValidation:rule="self != 'id'",message="the ID of the object itself cannot be set"
+	Property string `json:"property"`
+
+	// Name is the name of the Secret, in the Setting's own namespace.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	Name string `json:"name"`
+
+	// Key is the key of the Secret that holds the text. The whole text is
+	// used, a line break at its end included.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	Key string `json:"key"`
+}
+
 // A MatchValue is the text a property must have for an object to match.
 // +kubebuilder:validation:MaxLength=1024
 type MatchValue string
@@ -90,6 +112,18 @@ type SettingParameters struct {
 	// +listMapKey=property
 	// +kubebuilder:validation:MaxItems=16
 	References []Reference `json:"references,omitempty"`
+
+	// SecretRefs fill properties with private texts from Secrets in the
+	// Setting's namespace, such as a relay's user name. The provider reads
+	// them on every reconcile. If a Secret or key is missing, or its text is
+	// empty, nothing is written. They are not for passwords and keys, which
+	// Stalwart hides when they are read, so they would always differ: see
+	// value.
+	// +optional
+	// +listType=map
+	// +listMapKey=property
+	// +kubebuilder:validation:MaxItems=16
+	SecretRefs []SecretRef `json:"secretRefs,omitempty"`
 
 	// Value holds the properties to manage, as the management API takes
 	// them. Properties it leaves out are not managed. An object value is
