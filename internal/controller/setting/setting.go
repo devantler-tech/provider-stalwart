@@ -477,7 +477,7 @@ var reads = make(chan struct{}, 1)
 // the settings it reads when the reload starts, so a slow reload could
 // otherwise install an older snapshot after a newer one. A reload the provider
 // abandons, after its timeout or when its pod stops, may still run on the
-// server; the README says to reload by hand after either.
+// server; docs/settings.md says to reload by hand after either.
 //
 // It is a one-slot channel rather than a mutex, so a reconcile whose context
 // ends while another Setting writes gives up instead of waiting past its
