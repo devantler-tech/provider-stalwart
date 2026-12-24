@@ -28,10 +28,10 @@ type Reference struct {
 
 	// Placeholder puts the ID inside a longer text, such as the path in an
 	// expression, instead of filling the whole property. The property must
-	// then be in value, and each place this text appears in one of its texts,
+	// then be in value or secretRefs, and each place this text appears in one of its texts,
 	// but not in a name, gets the ID. If it appears nowhere, nothing is
-	// written. Take the property out of value together with this reference:
-	// without it, the placeholder is written as it is.
+	// written. Take the property out of value or secretRefs together with
+	// this reference: without it, the placeholder is written as it is.
 	// +optional
 	// +kubebuilder:validation:MinLength=3
 	// +kubebuilder:validation:MaxLength=64
@@ -54,7 +54,8 @@ type Reference struct {
 // A SecretRef fills one property with a text from a Secret.
 type SecretRef struct {
 	// Property is the name of the property to fill, at the top level of the
-	// object. It must not also be in value or references.
+	// object. It must not also be in value, nor in a reference without a
+	// placeholder.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=64
 	// +kubebuilder:validation:Pattern=`^[a-z][A-Za-z0-9]*$`
@@ -71,7 +72,24 @@ type SecretRef struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	Key string `json:"key"`
+
+	// Format says what the text is. Text, the default, fills the property
+	// with the text itself. JSON fills it with the one object or array the
+	// text holds, such as an account's aliases.
+	// +optional
+	// +kubebuilder:default=Text
+	Format SecretFormat `json:"format,omitempty"`
 }
+
+// SecretFormat is how a secretRef reads the text of its Secret.
+// +kubebuilder:validation:Enum=Text;JSON
+type SecretFormat string
+
+// The formats of a Secret's text.
+const (
+	SecretFormatText SecretFormat = "Text"
+	SecretFormatJSON SecretFormat = "JSON"
+)
 
 // A MatchValue is the text a property must have for an object to match.
 // +kubebuilder:validation:MaxLength=1024

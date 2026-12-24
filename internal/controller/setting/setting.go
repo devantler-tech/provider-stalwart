@@ -48,14 +48,15 @@ const (
 	diffPending     = "a reload of the server's settings is pending"
 	errPath         = "spec.forProvider.value: a property name must not contain /: set a nested key inside its property's object"
 	errValue        = "spec.forProvider.value must be a JSON object of properties, without id"
-	errMatch        = "match must name at least one property, without id, a name with / or an empty part between dots, must not name both a property and a part of it, and must not look inside an expression's branches or a set"
+	errMatch        = "match must name at least one property, without id, a name with / or an empty part between dots, must not name both a property and a part of it, and must not look inside an expression's branches, a set or an account's aliases"
 	errMany         = "more than one %s has the properties of match, so nothing was compared or written"
 	errReference    = "cannot resolve the reference for property %q"
 	errTwice        = "property %q is in more than one of spec.forProvider.value, references and secretRefs, or twice in one of them"
 	errSecret       = "cannot read the Secret for property %q"
 	errSecretKey    = "the Secret for property %q has no text under the key its secretRef names"
+	errSecretJSON   = "the Secret for property %q does not hold one JSON object or array"
 	errMissing      = "no %s has the properties of match"
-	errPlaceholder  = "property %q in spec.forProvider.value does not contain the placeholder of its reference"
+	errPlaceholder  = "property %q does not contain the placeholder of its reference"
 	errObjectID     = "the ID the server gave the %s cannot be put inside a text"
 	errFull         = "no %s has the properties of match, and the server has %d or more, so the provider creates no more"
 	errConflict     = "spec.forProvider.value changes a property that spec.forProvider.match names: the object would no longer match"
@@ -219,10 +220,11 @@ func (e *external) read(ctx context.Context, cr *v1alpha1.Setting) (want map[str
 	if want, err = desired(p.Value); err != nil {
 		return nil, nil, err
 	}
-	if err := e.resolve(ctx, p.References, want); err != nil {
+	// Secrets come first: a reference may put an ID inside what they fill.
+	if err := e.fromSecrets(ctx, cr.GetNamespace(), p.SecretRefs, want); err != nil {
 		return nil, nil, err
 	}
-	if err := e.fromSecrets(ctx, cr.GetNamespace(), p.SecretRefs, want); err != nil {
+	if err := e.resolve(ctx, p.References, want); err != nil {
 		return nil, nil, err
 	}
 	if p.Match != nil {
@@ -273,7 +275,8 @@ func (e *external) resolve(ctx context.Context, references []v1alpha1.Reference,
 }
 
 // fromSecrets adds to want each property a secretRef fills, with the text from
-// that key of the Secret, which is always in the Setting's own namespace. Each
+// that key of the Secret, or with the object or array it holds as JSON. The
+// Secret is always in the Setting's own namespace. Each
 // Secret is read once, so that properties from one Secret always come from the
 // same version of it. The errors never hold the text.
 func (e *external) fromSecrets(ctx context.Context, namespace string, refs []v1alpha1.SecretRef, want map[string]any) error {
@@ -294,9 +297,31 @@ func (e *external) fromSecrets(ctx context.Context, namespace string, refs []v1a
 		if len(text) == 0 || !utf8.Valid(text) {
 			return errors.Errorf(errSecretKey, r.Property)
 		}
-		want[r.Property] = string(text)
+		if r.Format != v1alpha1.SecretFormatJSON {
+			want[r.Property] = string(text)
+			continue
+		}
+		value, ok := structured(text)
+		if !ok {
+			return errors.Errorf(errSecretJSON, r.Property)
+		}
+		want[r.Property] = value
 	}
 	return nil
+}
+
+// structured returns the JSON object or array that text holds. It gives no
+// reason when there is none, because a decoding error quotes the text.
+func structured(text []byte) (any, bool) {
+	var value any
+	if decode(text, &value) != nil {
+		return nil, false
+	}
+	switch value.(type) {
+	case map[string]any, []any:
+		return value, true
+	}
+	return nil, false
 }
 
 // filled returns the value of the property a reference fills: the ID, or value
@@ -762,9 +787,9 @@ func differing(want, live map[string]any) []string {
 // replaced are the keys whose object is content, not a struct: its keys are
 // data the spec states in full, so a key the spec leaves out is not a native
 // default to keep but an entry that must not be there. An expression's
-// branches are such a map, keyed "0", "1" and so on. The others are sets,
-// which the management API writes as an object with the value true for each
-// member: an address the server trusts, for example.
+// branches are such a map, keyed "0", "1" and so on, and so are an account's
+// aliases. The others are sets, which the management API writes as an object
+// with the value true for each member: an address the server trusts, for example.
 //
 // They are listed by name, because values cannot tell a set from an object of
 // switches: one that is all true today may not be after the next write.
@@ -772,6 +797,7 @@ var replaced = map[string]bool{
 	"match": true,
 
 	"acceptedAudiences":            true,
+	"aliases":                      true,
 	"bind":                         true,
 	"defaultAdminRoleIds":          true,
 	"defaultUserRoleIds":           true,

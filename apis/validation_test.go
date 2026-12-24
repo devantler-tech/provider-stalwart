@@ -277,6 +277,13 @@ func TestValidation(t *testing.T) {
 		"SettingSecretRef": {
 			manifest: `{kind: Setting, spec: {forProvider: {object: MtaRoute, match: {name: a}, value: {}, secretRefs: [{property: authUsername, name: login, key: username}]}}}`,
 		},
+		"SettingSecretRefJSON": {
+			manifest: `{kind: Setting, spec: {forProvider: {object: Account, match: {name: a}, value: {}, secretRefs: [{property: aliases, name: account, key: aliases, format: JSON}]}}}`,
+		},
+		"SettingSecretRefUnknownFormat": {
+			manifest: `{kind: Setting, spec: {forProvider: {object: Account, match: {name: a}, value: {}, secretRefs: [{property: aliases, name: account, key: aliases, format: YAML}]}}}`,
+			wantErr:  "Unsupported value",
+		},
 		"SettingSecretRefToOwnID": {
 			manifest: `{kind: Setting, spec: {forProvider: {object: MtaRoute, match: {name: a}, value: {}, secretRefs: [{property: id, name: login, key: username}]}}}`,
 			wantErr:  "the ID of the object itself cannot be set",
