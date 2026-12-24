@@ -95,6 +95,22 @@ func TestObserveRefusesWhatNothingWouldEnforce(t *testing.T) {
 	}
 }
 
+// TestARefusedSettingStillOwesItsReload: the error must not lose the mark, or
+// the reload would never be sent once the annotation is set.
+func TestARefusedSettingStillOwesItsReload(t *testing.T) {
+	srv, c := controllertest.Client(t)
+	cr := setting("Http", `{"usePermissiveCors": true}`, false)
+	cr.Status.AtProvider.ReloadPending = true
+	cr.SetManagementPolicies(xpv2.ManagementPolicies{xpv2.ManagementActionObserve, xpv2.ManagementActionUpdate})
+	_, err := ext(c).Observe(context.Background(), cr)
+	if want := fmt.Sprintf(errUnnamed, "Http"); err == nil || err.Error() != want {
+		t.Errorf("Observe error = %v, want %q", err, want)
+	}
+	if !cr.Status.AtProvider.ReloadPending || srv.Reloads != 0 {
+		t.Errorf("pending %t after %d reloads; want the reload still owed", cr.Status.AtProvider.ReloadPending, srv.Reloads)
+	}
+}
+
 func TestCreateAdoptsWithoutWritingWhenNothingDiffers(t *testing.T) {
 	srv, c := controllertest.Client(t)
 	cr := setting("Http", `{"usePermissiveCors": false, "rateLimitAnonymous": {"count": 100}}`, false)
