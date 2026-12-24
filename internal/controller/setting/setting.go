@@ -334,10 +334,22 @@ func filled(value any, r v1alpha1.Reference, id string) (any, error) {
 		return nil, errors.Errorf(errObjectID, r.Object)
 	}
 	value, count := substituted(value, r.Placeholder, id)
-	if count == 0 {
+	if count == 0 && !empty(value) {
 		return nil, errors.Errorf(errPlaceholder, r.Property)
 	}
 	return value, nil
+}
+
+// empty reports whether value is an object or array with nothing in it, such as
+// the aliases of an account that has none. It has no place for an ID.
+func empty(value any) bool {
+	switch v := value.(type) {
+	case map[string]any:
+		return len(v) == 0
+	case []any:
+		return len(v) == 0
+	}
+	return false
 }
 
 // substituted returns value with id in place of placeholder in each of its

@@ -30,7 +30,21 @@ const (
 	loginText   = "private-login"
 	loginSpace  = "mail"
 	loginKey    = "username"
+	aliasesKey  = "aliases"
+	domainType  = "Domain"
+	domainName  = "example.com"
 )
+
+// aliased is an account whose aliases a Secret fills, with the domain's ID.
+func aliased(value string) *v1alpha1.Setting {
+	cr := setting("Account", value, true)
+	cr.SetNamespace(loginSpace)
+	p := &cr.Spec.ForProvider
+	p.Match = map[string]v1alpha1.MatchValue{nameKey: "hello"}
+	p.SecretRefs = []v1alpha1.SecretRef{{Property: aliasesKey, Name: loginSecret, Key: loginKey, Format: v1alpha1.SecretFormatJSON}}
+	p.References = []v1alpha1.Reference{{Property: aliasesKey, Placeholder: "MAIL_DOMAIN", Object: domainType, Match: map[string]v1alpha1.MatchValue{nameKey: domainName}}}
+	return cr
+}
 
 // withLogin builds the external client with a Secret that holds text, in
 // namespace.
@@ -75,16 +89,11 @@ func TestASecretFillsAProperty(t *testing.T) {
 
 // Aliases are an object keyed by number, whose entries hold a domain's ID.
 func TestASecretFillsAStructuredProperty(t *testing.T) {
-	const aliasesKey, text = "aliases", `{"0": {"name": "private-alias", "domainId": "MAIL_DOMAIN"}}`
+	const text = `{"0": {"name": "private-alias", "domainId": "MAIL_DOMAIN"}}`
 	alias := func(name, domain string) map[string]any { return map[string]any{nameKey: name, "domainId": domain} }
 	srv, c := controllertest.Client(t)
 	ctx := context.Background()
-	cr := setting("Account", `{}`, true)
-	cr.SetNamespace(loginSpace)
-	p := &cr.Spec.ForProvider
-	p.Match = map[string]v1alpha1.MatchValue{nameKey: "hello"}
-	p.SecretRefs = []v1alpha1.SecretRef{{Property: aliasesKey, Name: loginSecret, Key: loginKey, Format: v1alpha1.SecretFormatJSON}}
-	p.References = []v1alpha1.Reference{{Property: aliasesKey, Placeholder: "MAIL_DOMAIN", Object: "Domain", Match: map[string]v1alpha1.MatchValue{nameKey: "example.com"}}}
+	cr := aliased(`{}`)
 	e := withLogin(c, loginSpace, []byte(text))
 	for name, live := range map[string]any{
 		"missing":       nil,
@@ -94,8 +103,8 @@ func TestASecretFillsAStructuredProperty(t *testing.T) {
 		"none declared": map[string]any{},
 	} {
 		srv.Keyed = map[string]map[string]map[string]any{
-			"Account": {"a1": {nameKey: "hello", aliasesKey: live}},
-			"Domain":  {"d1": {nameKey: "example.com"}, "d2": {nameKey: "example.org"}},
+			"Account":  {"a1": {nameKey: "hello", aliasesKey: live}},
+			domainType: {"d1": {nameKey: domainName}, "d2": {nameKey: "example.org"}},
 		}
 		obs, err := e.Observe(ctx, cr)
 		if err != nil || obs.ResourceUpToDate || !slices.Equal(cr.Status.AtProvider.Differs, []string{aliasesKey}) || strings.Contains(obs.Diff, "private-alias") {
@@ -110,6 +119,31 @@ func TestASecretFillsAStructuredProperty(t *testing.T) {
 		if obs, err := e.Observe(ctx, cr); err != nil || !obs.ResourceUpToDate {
 			t.Fatalf("%s: Observe after the write = %+v, %v; want up to date", name, obs, err)
 		}
+	}
+}
+
+// An account without aliases has no place for the domain's ID.
+func TestAnEmptyPropertyNeedsNoPlaceholder(t *testing.T) {
+	srv, c := controllertest.Client(t)
+	ctx := context.Background()
+	cr := aliased(`{"locale": "da"}`)
+	srv.Keyed = map[string]map[string]map[string]any{
+		"Account":  {"a1": {nameKey: "hello", "locale": "da", aliasesKey: map[string]any{"0": map[string]any{nameKey: "extra"}}}},
+		domainType: {"d1": {nameKey: domainName}},
+	}
+	e := withLogin(c, loginSpace, []byte(`{}`))
+	if obs, err := e.Observe(ctx, cr); err != nil || obs.ResourceUpToDate || !slices.Equal(cr.Status.AtProvider.Differs, []string{aliasesKey}) {
+		t.Fatalf("Observe = %+v, %v, differs %v; want only %s", obs, err, cr.Status.AtProvider.Differs, aliasesKey)
+	}
+	if _, err := e.Update(ctx, cr); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	if obs, err := e.Observe(ctx, cr); err != nil || !obs.ResourceUpToDate {
+		t.Fatalf("Observe after the write = %+v, %v; want up to date", obs, err)
+	}
+	// A value that is not empty must still have the placeholder.
+	if _, err := withLogin(c, loginSpace, []byte(`{"0": {}}`)).Observe(ctx, cr); err == nil || !strings.Contains(err.Error(), "placeholder") {
+		t.Errorf("Observe without the placeholder = %v, want an error", err)
 	}
 }
 

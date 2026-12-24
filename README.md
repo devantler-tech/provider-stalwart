@@ -224,7 +224,8 @@ forProvider:
 ```
 
 A placeholder is capital letters, digits and underscores. Choose one that appears nowhere else in the
-property. If it does not appear at all, the `Setting` reports an error and writes nothing.
+property. If it does not appear at all, the `Setting` reports an error and writes nothing, unless the
+property is an empty object or array, such as the aliases of an account that has none.
 
 While a reference cannot be resolved, the `Setting` corrects none of its other properties either. To
 change one before the reference works again, take the entry out of `references`. If it has a
