@@ -38,6 +38,10 @@ client of its own; no Stalwart SDK exists in Go.
 | `cluster/local/runtimeconfig.yaml`       | the runtime configuration, with `--server-url`, that `make local-deploy` uses                                                             |
 | `build/`                                 | the `crossplane/build` submodule: make targets for build, lint, test, xpkg                                                                |
 
+The user documentation is `README.md` (install, configure, first use), `docs/settings.md` (how a
+`Setting` behaves) and `docs/move-server.md` (changing the server URL). Where this file says "the
+README", it means all three: keep each statement in one of them.
+
 ## Authentication
 
 A Stalwart API key, the value of one key of a Secret, sent as `Authorization: Bearer`. A namespaced
@@ -95,7 +99,7 @@ defaults to off, so no informer brings other Secrets into its memory.
 - **The URL and the keys change separately.** `--server-url` is one flag for every config, and each
   key is in the Secret a `ProviderConfig` or `ClusterProviderConfig` names, so a server move that
   changes the URL before every key, or a key before the URL, sends one server's key to the other.
-  The README's Operate section says to stop the provider (`replicas: 0` in its
+  `docs/move-server.md` says to stop the provider (`replicas: 0` in its
   `DeploymentRuntimeConfig`) while the URL and every config's key change, to delete a config that
   has no key for the new server, and to revoke a key that was sent anyway. Crossplane only
   defaults the replica count when the runtime config leaves it unset, and with no pod nothing reads

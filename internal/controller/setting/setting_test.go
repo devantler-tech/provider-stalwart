@@ -656,7 +656,7 @@ func TestAWaitingWriteGivesUpWhenItsContextEnds(t *testing.T) {
 
 // TestANestedVariantReplacesOnlyItsObject: merge keeps the keys of every level
 // whose @type matches, and replaces whole only the nested object whose @type
-// differs, as the README says.
+// differs, as docs/settings.md says.
 func TestANestedVariantReplacesOnlyItsObject(t *testing.T) {
 	live := map[string]any{"x": "old", "y": "kept", "inner": map[string]any{"@type": "A", "k": "1", "j": "dropped"}}
 	want := map[string]any{"x": "new", "inner": map[string]any{"@type": "B", "k": "2"}}
