@@ -295,9 +295,11 @@ resolves itself.
 
 Every server has every singleton, so nothing is created: `Create` sets the properties that differ
 and records the external name; adopting a singleton that already has the spec's values writes
-nothing. To manage one without `Create`, such as with `spec.managementPolicies: [Observe]`, set its
+nothing. To only observe one, with `spec.managementPolicies: [Observe]`, set its
 `crossplane.io/external-name` annotation yourself, to the object type. Without it, the provider
-reads the live values but reports that the object does not exist. The provider always enforces
+reads the live values but reports that the object does not exist. When the policies allow `Update` but
+not `Create`, the annotation is required: without it nothing is written, and the `Setting` shows an
+error that says so. The provider always enforces
 management policies and has no flag to turn them off: without them, Crossplane would write even for
 an Observe-only `Setting`.
 

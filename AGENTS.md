@@ -241,6 +241,8 @@ defaults to off, so no informer brings other Secrets into its memory.
   turn it off: without it the managed reconciler ignores the policies and writes even for an
   Observe-only `Setting`.
 - **The annotation says the object is managed.** With `[Observe]` and no external name, `Observe` reads the live values but reports that the object does not exist;
+  when the policies allow `Update` but not `Create`, it is an error, because the managed reconciler
+  never calls `Update` for a missing object (`TestObserveRefusesWhatNothingWouldEnforce`);
   an external name other than the object type is an error. `TestObserveBeforeCreateReportsTheObjectMissing`
   and `TestRefusals` guard it.
 

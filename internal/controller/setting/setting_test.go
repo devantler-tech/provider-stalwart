@@ -63,6 +63,38 @@ func TestObserveBeforeCreateReportsTheObjectMissing(t *testing.T) {
 	}
 }
 
+// TestObserveRefusesWhatNothingWouldEnforce: the managed reconciler never calls
+// Update for a missing object and marks it Synced, so without an external name
+// and Create the spec would silently not be applied.
+func TestObserveRefusesWhatNothingWouldEnforce(t *testing.T) {
+	o, cr8, up := xpv2.ManagementActionObserve, xpv2.ManagementActionCreate, xpv2.ManagementActionUpdate
+	for name, tc := range map[string]struct {
+		named    bool
+		policies xpv2.ManagementPolicies
+		refused  bool
+	}{
+		"the default":               {},
+		"observe only":              {policies: xpv2.ManagementPolicies{o}},
+		"create":                    {policies: xpv2.ManagementPolicies{o, cr8}},
+		"create and update":         {policies: xpv2.ManagementPolicies{o, cr8, up}},
+		"update":                    {policies: xpv2.ManagementPolicies{o, up}, refused: true},
+		"update, and an annotation": {named: true, policies: xpv2.ManagementPolicies{o, up}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, c := controllertest.Client(t)
+			cr := setting("Http", `{"usePermissiveCors": true}`, tc.named)
+			cr.SetManagementPolicies(tc.policies)
+			_, err := ext(c).Observe(context.Background(), cr)
+			if want := fmt.Sprintf(errUnnamed, "Http"); (err != nil) != tc.refused || (err != nil && err.Error() != want) {
+				t.Errorf("Observe error = %v, want one: %t", err, tc.refused)
+			}
+			if !reflect.DeepEqual(cr.Status.AtProvider.Differs, []string{cors}) {
+				t.Errorf("differs = %v, want the live difference shown", cr.Status.AtProvider.Differs)
+			}
+		})
+	}
+}
+
 func TestCreateAdoptsWithoutWritingWhenNothingDiffers(t *testing.T) {
 	srv, c := controllertest.Client(t)
 	cr := setting("Http", `{"usePermissiveCors": false, "rateLimitAnonymous": {"count": 100}}`, false)
