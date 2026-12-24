@@ -6,6 +6,7 @@ package setting
 
 import (
 	"context"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -68,6 +69,63 @@ func TestASecretFillsAProperty(t *testing.T) {
 		}
 		if obs, err := e.Observe(ctx, cr); err != nil || !obs.ResourceUpToDate {
 			t.Fatalf("Observe after the write = %+v, %v; want up to date", obs, err)
+		}
+	}
+}
+
+// Aliases are an object keyed by number, whose entries hold a domain's ID.
+func TestASecretFillsAStructuredProperty(t *testing.T) {
+	const aliasesKey, text = "aliases", `{"0": {"name": "private-alias", "domainId": "MAIL_DOMAIN"}}`
+	alias := func(name, domain string) map[string]any { return map[string]any{nameKey: name, "domainId": domain} }
+	srv, c := controllertest.Client(t)
+	ctx := context.Background()
+	cr := setting("Account", `{}`, true)
+	cr.SetNamespace(loginSpace)
+	p := &cr.Spec.ForProvider
+	p.Match = map[string]v1alpha1.MatchValue{nameKey: "hello"}
+	p.SecretRefs = []v1alpha1.SecretRef{{Property: aliasesKey, Name: loginSecret, Key: loginKey, Format: v1alpha1.SecretFormatJSON}}
+	p.References = []v1alpha1.Reference{{Property: aliasesKey, Placeholder: "MAIL_DOMAIN", Object: "Domain", Match: map[string]v1alpha1.MatchValue{nameKey: "example.com"}}}
+	e := withLogin(c, loginSpace, []byte(text))
+	for name, live := range map[string]any{
+		"missing":       nil,
+		"another":       map[string]any{"0": alias("other", "d1")},
+		"another's ID":  map[string]any{"0": alias("private-alias", "d2")},
+		"one too many":  map[string]any{"0": alias("private-alias", "d1"), "1": alias("extra", "d1")},
+		"none declared": map[string]any{},
+	} {
+		srv.Keyed = map[string]map[string]map[string]any{
+			"Account": {"a1": {nameKey: "hello", aliasesKey: live}},
+			"Domain":  {"d1": {nameKey: "example.com"}, "d2": {nameKey: "example.org"}},
+		}
+		obs, err := e.Observe(ctx, cr)
+		if err != nil || obs.ResourceUpToDate || !slices.Equal(cr.Status.AtProvider.Differs, []string{aliasesKey}) || strings.Contains(obs.Diff, "private-alias") {
+			t.Fatalf("%s: Observe = %+v, %v, differs %v; want only the name %s", name, obs, err, cr.Status.AtProvider.Differs, aliasesKey)
+		}
+		if _, err := e.Update(ctx, cr); err != nil {
+			t.Fatalf("%s: Update: %v", name, err)
+		}
+		if got := srv.Keyed["Account"]["a1"][aliasesKey]; !reflect.DeepEqual(got, map[string]any{"0": alias("private-alias", "d1")}) {
+			t.Fatalf("%s: the server holds %v, want the Secret's aliases with the domain's ID", name, got)
+		}
+		if obs, err := e.Observe(ctx, cr); err != nil || !obs.ResourceUpToDate {
+			t.Fatalf("%s: Observe after the write = %+v, %v; want up to date", name, obs, err)
+		}
+	}
+}
+
+func TestOnlyAnObjectOrArrayIsStructured(t *testing.T) {
+	for _, text := range []string{loginText, `"private-login"`, `null`, `7`, `{"private-login"`, `{} {}`} {
+		_, c := controllertest.Client(t)
+		cr := relay(`{}`)
+		cr.Spec.ForProvider.SecretRefs[0].Format = v1alpha1.SecretFormatJSON
+		_, err := withLogin(c, loginSpace, []byte(text)).Observe(context.Background(), cr)
+		if err == nil || !strings.Contains(err.Error(), "does not hold one JSON object or array") || strings.Contains(err.Error(), loginText) {
+			t.Errorf("%s: Observe = %v, want an error without the text", text, err)
+		}
+	}
+	for _, text := range []string{`{}`, `[]`} {
+		if _, ok := structured([]byte(text)); !ok {
+			t.Errorf("%s is refused", text)
 		}
 	}
 }

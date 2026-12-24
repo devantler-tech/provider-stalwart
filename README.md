@@ -252,8 +252,32 @@ forProvider:
 
 The provider reads the Secret on every reconcile, so a new text is written at the next poll. If the
 Secret or key is missing, or the text is empty, the `Setting` reports an error, and writes and reloads
-nothing. The property must be at the top level of the object and in neither `value` nor `references`.
-Properties from the same Secret always come from one version of it.
+nothing. The property must be at the top level of the object, not in `value`, and in `references` only
+with a `placeholder`. Properties from the same Secret always come from one version of it.
+
+With `format: JSON`, the property gets the object or array the text holds. A reference with a
+`placeholder` can put an ID in it. This fills an account's aliases from a Secret that holds
+`{"0": {"name": "sales", "domainId": "MAIL_DOMAIN", "enabled": true, "description": null}}`:
+
+```yaml
+forProvider:
+  object: Account
+  match:
+    name: hello
+  value: {}
+  secretRefs:
+    - property: aliases
+      name: account
+      key: aliases
+      format: JSON
+  references:
+    - property: aliases
+      placeholder: MAIL_DOMAIN
+      object: Domain
+      match:
+        name: example.com
+```
+
 The text is used whole, a line break at its end included, and never shows in the status, events or
 logs. Do not use this for a password or key: Stalwart hides those when they are read, so the property
 would always differ. It takes them from an environment variable or file instead, as above.
@@ -263,7 +287,7 @@ Stalwart server, and see whether it equals a stored value, even without the righ
 So let only those who may use every Secret in a namespace write `Setting`s there. Whoever can change
 the Secret changes the property too, so let only those who may set that property write the Secret.
 
-Before you go back to a provider version without `match`, `references`, `secretRefs`, `placeholder` or names with dots, take write access away
+Before you go back to a provider version without `match`, `references`, `secretRefs`, `format`, `placeholder` or names with dots, take write access away
 from each `Setting` that uses them, as described below, and make sure that none owes a reload: an
 older version ignores them and could send that reload without checking the object.
 
@@ -278,7 +302,8 @@ branches, the object under `match`, are compared and replaced whole in the same 
 the branches themselves, so a branch the server has and the spec does not is a difference, and a
 change sends exactly the spec's branches. So is a set, which the management API writes as an
 object with the value `true` for each member, such as `{"10.0.0.1": true}`: a member the server
-has and the spec does not is a difference, and `{}` says the set must be empty. So a `Setting` that
+has and the spec does not is a difference, and `{}` says the set must be empty. An account's `aliases`,
+an object keyed by number, are compared and replaced whole too. So a `Setting` that
 manages a set must name every member: a write removes the others. The provider knows these sets by
 name: `acceptedAudiences`, `bind`, `defaultAdminRoleIds`, `defaultUserRoleIds`,
 `disabledPermissions`, `enabledPermissions`, `events`, `grantTypes`, `key`, `mxHosts`,

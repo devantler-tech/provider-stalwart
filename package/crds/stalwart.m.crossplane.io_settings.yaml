@@ -132,7 +132,7 @@ spec:
                           description: |-
                             Placeholder puts the ID inside a longer text, such as the path in an
                             expression, instead of filling the whole property. The property must
-                            then be in value, and each place this text appears in one of its texts,
+                            then be in value or secretRefs, and each place this text appears in one of its texts,
                             but not in a name, gets the ID. If it appears nowhere, nothing is
                             written. Take the property out of value together with this reference:
                             without it, the placeholder is written as it is.
@@ -173,6 +173,16 @@ spec:
                       description: A SecretRef fills one property with a text from
                         a Secret.
                       properties:
+                        format:
+                          default: Text
+                          description: |-
+                            Format says what the text is. Text, the default, fills the property
+                            with the text itself. JSON fills it with the one object or array the
+                            text holds, such as an account's aliases.
+                          enum:
+                          - Text
+                          - JSON
+                          type: string
                         key:
                           description: |-
                             Key is the key of the Secret that holds the text. The whole text is
@@ -189,7 +199,8 @@ spec:
                         property:
                           description: |-
                             Property is the name of the property to fill, at the top level of the
-                            object. It must not also be in value or references.
+                            object. It must not also be in value, nor in a reference without a
+                            placeholder.
                           maxLength: 64
                           minLength: 1
                           pattern: ^[a-z][A-Za-z0-9]*$
