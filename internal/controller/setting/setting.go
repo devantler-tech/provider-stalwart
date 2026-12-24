@@ -273,16 +273,22 @@ func (e *external) resolve(ctx context.Context, references []v1alpha1.Reference,
 }
 
 // fromSecrets adds to want each property a secretRef fills, with the text from
-// that key of the Secret, which is always in the Setting's own namespace. The
-// errors never hold the text.
+// that key of the Secret, which is always in the Setting's own namespace. Each
+// Secret is read once, so that properties from one Secret always come from the
+// same version of it. The errors never hold the text.
 func (e *external) fromSecrets(ctx context.Context, namespace string, refs []v1alpha1.SecretRef, want map[string]any) error {
+	read := make(map[string]*corev1.Secret, len(refs))
 	for _, r := range refs {
 		if _, taken := want[r.Property]; taken {
 			return errors.Errorf(errTwice, r.Property)
 		}
-		secret := &corev1.Secret{}
-		if err := e.secrets.Get(ctx, types.NamespacedName{Namespace: namespace, Name: r.Name}, secret); err != nil {
-			return errors.Wrapf(err, errSecret, r.Property)
+		secret := read[r.Name]
+		if secret == nil {
+			secret = &corev1.Secret{}
+			if err := e.secrets.Get(ctx, types.NamespacedName{Namespace: namespace, Name: r.Name}, secret); err != nil {
+				return errors.Wrapf(err, errSecret, r.Property)
+			}
+			read[r.Name] = secret
 		}
 		text := secret.Data[r.Key]
 		if len(text) == 0 || !utf8.Valid(text) {

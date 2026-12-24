@@ -7,12 +7,14 @@ package setting
 import (
 	"context"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/reconciler/managed"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/devantler-tech/provider-stalwart/apis/v1alpha1"
@@ -94,5 +96,30 @@ func TestAnUnusableSecretWritesNothing(t *testing.T) {
 		if srv.Keyed[routeType]["r1"][loginName] != "old" || srv.Reloads != 0 {
 			t.Errorf("%s: something was written or reloaded", name)
 		}
+	}
+}
+
+// changing is a reader whose Secret changes after every read.
+type changing struct {
+	client.Reader
+	reads int
+}
+
+func (c *changing) Get(_ context.Context, _ client.ObjectKey, obj client.Object, _ ...client.GetOption) error {
+	c.reads++
+	text := []byte(strconv.Itoa(c.reads))
+	obj.(*corev1.Secret).Data = map[string][]byte{loginKey: text, "host": text}
+	return nil
+}
+
+func TestPropertiesFromOneSecretShareItsVersion(t *testing.T) {
+	e := &external{secrets: &changing{}}
+	want := map[string]any{}
+	refs := []v1alpha1.SecretRef{
+		{Property: loginName, Name: loginSecret, Key: loginKey},
+		{Property: "address", Name: loginSecret, Key: "host"},
+	}
+	if err := e.fromSecrets(context.Background(), loginSpace, refs, want); err != nil || want[loginName] != want["address"] {
+		t.Errorf("fromSecrets = %v, %v; want both from one version", want, err)
 	}
 }

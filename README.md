@@ -253,13 +253,15 @@ forProvider:
 The provider reads the Secret on every reconcile, so a new text is written at the next poll. If the
 Secret or key is missing, or the text is empty, the `Setting` reports an error, and writes and reloads
 nothing. The property must be at the top level of the object and in neither `value` nor `references`.
+Properties from the same Secret always come from one version of it.
 The text is used whole, a line break at its end included, and never shows in the status, events or
 logs. Do not use this for a password or key: Stalwart hides those when they are read, so the property
 would always differ. It takes them from an environment variable or file instead, as above.
 
 Whoever can write such a `Setting` can make the provider send any Secret text of that namespace to the
 Stalwart server, and see whether it equals a stored value, even without the right to read the Secret.
-So let only those who may use every Secret in a namespace write `Setting`s there.
+So let only those who may use every Secret in a namespace write `Setting`s there. Whoever can change
+the Secret changes the property too, so let only those who may set that property write the Secret.
 
 Before you go back to a provider version without `match`, `references`, `secretRefs`, `placeholder` or names with dots, take write access away
 from each `Setting` that uses them, as described below, and make sure that none owes a reload: an
