@@ -33,7 +33,7 @@ GO_STATIC_PACKAGES = $(GO_PROJECT)/cmd/provider
 GO_LDFLAGS += -X $(GO_PROJECT)/internal/version.Version=$(VERSION)
 GO_SUBDIRS += cmd internal apis
 GO111MODULE = on
-GOLANGCILINT_VERSION = 2.12.1
+GOLANGCILINT_VERSION = 2.16.0
 -include build/makelib/golang.mk
 
 # The build submodule's go.clean, which make clean runs, empties the Go build,

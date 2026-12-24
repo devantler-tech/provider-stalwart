@@ -16,13 +16,15 @@
   "labels": ["automated"],
   "customManagers": [
     {
-      // We want a PR to bump Go versions used through env variables in any Github
-      // Actions, taking it from the official Github repository.
+      // We want one PR to bump the Go version everywhere it is written: the
+      // workflows and go.mod.
       "customType": "regex",
-      "description": "Bump Go version in workflows",
-      "managerFilePatterns": ["/^\\.github\\/workflows\\/[^/]+\\.ya?ml$/"],
+      "description": "Bump Go version in workflows and go.mod",
+      "managerFilePatterns": ["/^\\.github\\/workflows\\/[^/]+\\.ya?ml$/", "/^go\\.mod$/"],
       "matchStrings": [
-        "GO_VERSION: [\"']?(?<currentValue>[^\"'\\n]+)[\"']?\\n"
+        "GO_VERSION: [\"']?(?<currentValue>[^\"'\\n]+)[\"']?\\n",
+        "go-version: [\"']?(?<currentValue>[0-9][^\"'\\n]*)[\"']?\\n",
+        "\\ngo (?<currentValue>[0-9.]+)\\n"
       ],
       "datasourceTemplate": "golang-version",
       "depNameTemplate": "golang"
