@@ -52,12 +52,12 @@ go.test.unit: SHELL := /usr/bin/env bash -o pipefail
 
 KIND_VERSION = v0.31.0
 # For local-deploy, which installs the built package into Crossplane on kind.
-CROSSPLANE_VERSION = 2.4.2
+CROSSPLANE_VERSION = 2.5.0
 
 # The submodule defaults to a 1.x CLI, which drops spec.capabilities when it
 # rebuilds package/crossplane.yaml. The package then installs and reports
 # Healthy but reconciles nothing. Matches crossplane/apis/v2 in go.mod.
-CROSSPLANE_CLI_VERSION ?= v2.3.4
+CROSSPLANE_CLI_VERSION ?= v2.5.0
 -include build/makelib/k8s_tools.mk
 
 # ====================================================================================
