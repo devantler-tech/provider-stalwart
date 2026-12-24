@@ -71,7 +71,7 @@ jobs:
     outputs:
       digest: ${{ steps.pushed-digest.outputs.digest }}
     env:
-      DOCKER_BUILDX_VERSION: "v0.34.1"
+      DOCKER_BUILDX_VERSION: "v0.39.1"
       # Publish to ghcr.io/devantler-tech, and never promote a channel from here.
       XPKG_REG_ORGS: ghcr.io/devantler-tech
       XPKG_REG_ORGS_NO_PROMOTE: ghcr.io/devantler-tech
