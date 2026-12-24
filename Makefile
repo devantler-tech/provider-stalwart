@@ -54,9 +54,9 @@ KIND_VERSION = v0.31.0
 # For local-deploy, which installs the built package into Crossplane on kind.
 CROSSPLANE_VERSION = 2.5.0
 
-# The submodule defaults to a 1.x CLI, which drops spec.capabilities when it
-# rebuilds package/crossplane.yaml. The package then installs and reports
-# Healthy but reconciles nothing. Matches crossplane/apis/v2 in go.mod.
+# The CLI that builds the package. Never use a 1.x one: it drops
+# spec.capabilities when it rebuilds package/crossplane.yaml, and the package
+# then installs and reports Healthy but reconciles nothing.
 CROSSPLANE_CLI_VERSION ?= v2.5.0
 -include build/makelib/k8s_tools.mk
 
