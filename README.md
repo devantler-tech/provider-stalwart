@@ -20,16 +20,18 @@ also hold the ID the server gave another object.
 ## Install
 
 You need a Kubernetes cluster with Crossplane v2 installed and a Stalwart 1.x server the provider
-can reach. Apply [`examples/install.yaml`](examples/install.yaml), with the tag changed to a
-[released version](https://github.com/devantler-tech/provider-stalwart/releases) and the server URL
-changed to yours:
+can reach. Download [`examples/install.yaml`](examples/install.yaml), which names a recent
+[release](https://github.com/devantler-tech/provider-stalwart/releases), change the server URL to
+yours, and apply it:
 
 ```sh
-kubectl apply -f examples/install.yaml
+curl -fsSLO https://raw.githubusercontent.com/devantler-tech/provider-stalwart/main/examples/install.yaml
+# Edit --server-url in install.yaml, then:
+kubectl apply -f install.yaml
 kubectl get providers.pkg.crossplane.io provider-stalwart
 ```
 
-The provider is ready when the second command shows `INSTALLED` and `HEALTHY` as `True` and its
+The provider is ready when the last command shows `INSTALLED` and `HEALTHY` as `True` and its
 pod stays `Ready` without restarting.
 
 The provider sends its API keys to one server only: the one its required `--server-url` argument
