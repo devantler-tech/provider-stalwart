@@ -34,6 +34,7 @@ client of its own; no Stalwart SDK exists in Go.
 | `internal/controller/config`             | the `ProviderConfig` and `ClusterProviderConfig` usage controllers                                                                        |
 | `cmd/provider`                           | the provider binary                                                                                                                       |
 | `examples/**`                            | install, provider configs and a `Setting` (placeholders, no secrets)                                                                      |
+| `hack/first-use.sh`, `hack/fake-api`     | tries `examples/` in a kind cluster, against the fake API (CI)                                                                            |
 | `hack/validate-examples.sh`              | applies `examples/` to a throwaway cluster with `--dry-run=server` (CI); skips `examples/install.yaml`                                    |
 | `cluster/local/runtimeconfig.yaml`       | the runtime configuration, with `--server-url`, that `make local-deploy` uses                                                             |
 | `build/`                                 | the `crossplane/build` submodule: make targets for build, lint, test, xpkg                                                                |
@@ -286,8 +287,9 @@ the provider's pod to stay Ready, with no restart, for 30 seconds. Every local b
 package reference, so Crossplane may keep the CRDs it installed first: after changing an API, run
 `make controlplane.down` before `make local-deploy`. When tags exist but none is reachable from
 `HEAD`, the build names the package after a bare commit hash, which its local cache cannot match:
-pass a version, as in `make local-deploy VERSION=v0.0.0-dev`. Separately,
-`hack/validate-examples.sh` dry-runs `examples/` against a disposable cluster; CI runs both. No test
+pass a version, as in `make local-deploy VERSION=v0.0.0-dev`. `make first-use` then tries `examples/`
+on that cluster against the fake API. Separately,
+`hack/validate-examples.sh` dry-runs `examples/` against a disposable cluster; CI runs all three. No test
 ever contacts a real Stalwart server.
 
 ## Generated artifacts — never hand-edit
