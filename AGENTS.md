@@ -39,8 +39,9 @@ client of its own; no Stalwart SDK exists in Go.
 | `build/`                                 | the `crossplane/build` submodule: make targets for build, lint, test, xpkg                                                                |
 
 The user documentation is `README.md` (install, configure, first use), `docs/settings.md` (how a
-`Setting` behaves) and `docs/move-server.md` (changing the server URL). Where this file says "the
-README", it means all three: keep each statement in one of them.
+`Setting` behaves), `docs/operation.md` (keys, who may use them, deleting and running the provider) and
+`docs/move-server.md` (changing the server URL). Where this file says "the README", it means all four:
+keep each statement in one of them. The README only sums up the security rules and links to the rest.
 
 ## Authentication
 
