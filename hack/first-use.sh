@@ -19,7 +19,7 @@ API_KEY=test-api-key
 SERVER_URL=http://fake-api.default.svc:8000
 
 # Never touch another cluster than the disposable one.
-kubectl() { "${KUBECTL}" --context "kind-${KIND_CLUSTER_NAME}" "$@"; }
+kubectl() { command "${KUBECTL}" --context "kind-${KIND_CLUSTER_NAME}" "$@"; }
 
 work="$(mktemp -d)"
 show_state() {
@@ -38,9 +38,11 @@ echo "==> Starting the fake Stalwart"
 printf 'FROM scratch\nCOPY fake-api /fake-api\nUSER 65532\nENTRYPOINT ["/fake-api"]\n' >"${work}/Dockerfile"
 docker build --quiet --tag "${IMAGE}" "${work}"
 "${KIND}" load docker-image "${IMAGE}" --name "${KIND_CLUSTER_NAME}"
-kubectl create deployment fake-api --image="${IMAGE}" --port=8000
-kubectl expose deployment fake-api --port=8000
-kubectl rollout status deployment/fake-api --timeout=2m
+# A fake of an earlier run could be an older build.
+kubectl -n default delete deployment,service fake-api --ignore-not-found
+kubectl -n default create deployment fake-api --image="${IMAGE}" --port=8000
+kubectl -n default expose deployment fake-api --port=8000
+kubectl -n default rollout status deployment/fake-api --timeout=2m
 
 echo "==> Pointing the provider at it"
 kubectl patch deploymentruntimeconfig runtimeconfig-provider-stalwart --type=json --patch "[{
@@ -50,7 +52,7 @@ kubectl patch deploymentruntimeconfig runtimeconfig-provider-stalwart --type=jso
 }]"
 
 echo "==> Configuring the provider with the examples"
-kubectl create namespace mail
+kubectl create namespace mail --dry-run=client -o yaml | kubectl apply -f -
 sed "s|REPLACE_WITH_STALWART_API_KEY|${API_KEY}|" "${ROOT}/examples/providerconfig/secret.yaml" >"${work}/secret.yaml"
 grep -q "api-key: ${API_KEY}" "${work}/secret.yaml"
 kubectl apply -f "${work}/secret.yaml"
