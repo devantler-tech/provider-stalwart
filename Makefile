@@ -187,6 +187,13 @@ local-deploy: build controlplane.up $(YQ)
 		if [ -z "$$pod" ] || [ "$${holder%_*}" != "$$pod" ]; then $(ERR) the provider pod does not hold the leader lease: "$$holder"; false; fi
 	@$(OK) running locally built provider
 
+# Try the examples on the cluster of local-deploy, as a new user would, against the
+# fake Stalwart of the tests.
+first-use: $(KIND) $(KUBECTL)
+	@$(INFO) trying the examples
+	@KIND=$(KIND) KUBECTL=$(KUBECTL) KIND_CLUSTER_NAME=$(KIND_CLUSTER_NAME) ./hack/first-use.sh || $(FAIL)
+	@$(OK) trying the examples
+
 # Validate every example manifest against the generated CRDs. Needs kubectl and
 # a KUBECONFIG pointing at a disposable cluster.
 validate-examples:
@@ -194,7 +201,7 @@ validate-examples:
 	@./hack/validate-examples.sh || $(FAIL)
 	@$(OK) validating example manifests
 
-.PHONY: submodules fallthrough server-url.check run dev dev-clean local-deploy validate-examples
+.PHONY: submodules fallthrough server-url.check run dev dev-clean local-deploy first-use validate-examples
 
 # ====================================================================================
 # Special Targets
@@ -205,6 +212,7 @@ Crossplane Targets:
     run                   Run crossplane locally, out-of-cluster. Useful for development.
     dev                   Run the controllers locally against a new kind cluster.
     local-deploy          Build the package and run it in Crossplane on a kind cluster.
+    first-use             Try the examples on that cluster, against a fake Stalwart.
     validate-examples     Validate examples/ against the generated CRDs.
 
 endef

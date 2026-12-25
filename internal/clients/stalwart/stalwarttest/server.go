@@ -53,13 +53,24 @@ type Server struct {
 	Calls []string
 }
 
-// New starts a fake with one singleton, Http, that has a few properties.
-func New() *Server {
-	s := &Server{Singletons: map[string]map[string]any{
+// NewServer returns a fake with one singleton, Http, that has a few properties.
+// It does not listen: serve its Handler.
+func NewServer() *Server {
+	return &Server{Singletons: map[string]map[string]any{
 		"Http": {"rateLimitAnonymous": map[string]any{"count": float64(100), "period": "1m"}, "usePermissiveCors": false},
 	}}
-	s.Server = httptest.NewServer(http.HandlerFunc(s.serve))
+}
+
+// New starts a fake like NewServer.
+func New() *Server {
+	s := NewServer()
+	s.Server = httptest.NewServer(s.Handler())
 	return s
+}
+
+// Handler serves the fake API.
+func (s *Server) Handler() http.Handler {
+	return http.HandlerFunc(s.serve)
 }
 
 // errorName is the name of a JMAP method error response, and typeKey the
