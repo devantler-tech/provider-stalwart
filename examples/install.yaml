@@ -15,7 +15,7 @@ kind: Provider
 metadata:
   name: provider-stalwart
 spec:
-  package: ghcr.io/devantler-tech/provider-stalwart:v1.7.2
+  package: ghcr.io/devantler-tech/provider-stalwart:v1.7.6
   runtimeConfigRef:
     name: provider-stalwart
 ---
