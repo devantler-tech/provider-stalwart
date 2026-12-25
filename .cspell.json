@@ -11,6 +11,7 @@
     "package/crds/**"
   ],
   "words": [
+    "Upbound",
     "alecthomas",
     "angryjet",
     "apac",
@@ -46,6 +47,7 @@
     "customresourcesgate",
     "deepcopy",
     "dependabot",
+    "deploymentruntimeconfig",
     "devantler",
     "distroless",
     "dupl",
@@ -149,7 +151,6 @@
     "unifi",
     "unittests",
     "unparam",
-    "Upbound",
     "upjet",
     "utiljson",
     "utilyaml",
