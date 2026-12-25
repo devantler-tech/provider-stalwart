@@ -52,25 +52,10 @@ kubectl get providers.pkg.crossplane.io provider-stalwart
 The provider is ready when the last command shows `INSTALLED` and `HEALTHY` as `True` and its
 pod stays `Ready` without restarting.
 
-The provider sends its API keys to one server only: the one its required `--server-url` argument
-names, such as `https://mail.example.com`, which the example sets through a
-`DeploymentRuntimeConfig`. No `ProviderConfig`, managed resource or environment variable can change
-it, so whoever can write those cannot send a key elsewhere. Whoever can write the provider's
-`DeploymentRuntimeConfig` or `Provider` can, so let only cluster admins write them. The provider
-follows no redirects.
-
-The URL must use `https`, because the API key travels in every request. To reach the server inside
-the cluster over plain `http` instead, such as `http://stalwart.mail.svc:8080`, also pass
-`--allow-http`, but only where the network path is encrypted below HTTP, for example by a cluster
-network that encrypts the traffic between pods. Without that, anyone who can see the traffic can
-take the key. The provider ignores `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`, so a request goes
-straight to the URL and never through a proxy that would see the key.
-
-The provider checks one resource for drift at a time, whatever `--max-reconcile-rate` says, because
-a Stalwart server refuses an account's requests above a small number in flight. A write does not
-wait for a check, so at most one check and one write are in flight together. When the server
-refuses a request, the error names the HTTP status and the problem type the server gave, such as
-`urn:ietf:params:jmap:error:limit`, and never the server's free text.
+The provider sends its API keys only to the server its `--server-url` argument names, which the example
+sets through a `DeploymentRuntimeConfig`. The URL must use `https`. **Let only cluster admins write the
+provider's `Provider` and `DeploymentRuntimeConfig`,** because whoever can write those decides where the
+keys go. [The server URL](docs/operation.md#the-server-url) covers plain `http` inside the cluster.
 
 Crossplane turns on a provider's resource types only when a `ManagedResourceActivationPolicy`
 activates them. The default policy that Crossplane installs activates every type. If your Crossplane
@@ -101,42 +86,23 @@ provider's logs, conditions or events.
 ### 2. A ClusterProviderConfig or a ProviderConfig
 
 Managed resources use the `ClusterProviderConfig` named `default` unless they set
-`spec.providerConfigRef`. Whoever can create a managed resource of this provider can change every
-setting the API key may change, and, even with only `Observe`, read them: a `Setting`'s status says
-whether each property matches the value its spec gives, so its author can test a guess at any value
-the key can read. So a `ClusterProviderConfig` lists the namespaces whose resources
-may use it in `spec.allowedNamespaces`, and the provider refuses every other namespace before it
-reads the key. List only namespaces that platform admins alone can write to. A reconcile that
-passed the list just before you narrowed it can still read the key after that, so when you narrow
-the list and also replace the key, put the new key in a Secret the old list never named, rather
-than in the old one. Narrow the list first, or in the same update that changes `secretRef`: if
-you change `secretRef` first, the namespace you are about to remove can read the new key until
-you do. A config's name may be at most 63 characters, as the provider records it in a label. See
-[`examples/providerconfig/clusterproviderconfig.yaml`](examples/providerconfig/clusterproviderconfig.yaml)
-and [`secret.yaml`](examples/providerconfig/secret.yaml).
+`spec.providerConfigRef`. Start from
+[`clusterproviderconfig.yaml`](examples/providerconfig/clusterproviderconfig.yaml) and
+[`secret.yaml`](examples/providerconfig/secret.yaml). A namespaced
+[`ProviderConfig`](examples/providerconfig/providerconfig.yaml) serves only its own namespace.
 
-A namespaced `ProviderConfig` instead serves only the resources of its own namespace, from a Secret
-in that namespace; resources choose it with `providerConfigRef: {kind: ProviderConfig, name: …}`. See
-[`examples/providerconfig/providerconfig.yaml`](examples/providerconfig/providerconfig.yaml).
-The provider sends the value a config names to the server as its bearer token, even just to
-observe, and whatever that value is. Whoever can create a `ProviderConfig` and a `Setting` in a
-namespace can make it send any Secret value there, even without the right to read that Secret, and
-act with it when it is a Stalwart key. Grant those rights only to whoever may use every Secret in
-that namespace. Editing a `ProviderConfig` that a `Setting` already uses is that right on its own:
-at its next reconcile the `Setting` sends the Secret the edit names, even with only `Observe`. So
-grant write on `ProviderConfig`s only to whoever may use every Secret in that namespace, whoever
-writes the `Setting`s. A `ClusterProviderConfig` can name a Secret in any namespace the provider
-may read, so let only cluster admins write `ClusterProviderConfig`s.
+Whoever may use a config acts with its key, so decide who may:
 
-Once you delete a config, the provider refuses it at the start of every later reconcile, even
-while its usages keep it present, so a `Setting` that still owes a reload through it can no longer
-send it. A reconcile already running keeps its client and may still write or reload, so deleting a
-config does not revoke its key: revoke the key in Stalwart for that. Before you delete a config,
-first make each `Setting` that uses it Observe-only and wait until its `Synced` condition's
-`observedGeneration` equals its `metadata.generation`, so that none writes any more. Then check
-that none has `status.atProvider.reloadPending` set; if one has, reload the server's settings
-yourself. You can also point those `Setting`s at another config for the same server. Deleting
-the `Setting` does not send the reload.
+- **Whoever can create a `Setting` can change every setting the key may change,** and test guesses at
+  their values even with only `Observe`. In `spec.allowedNamespaces`, list only namespaces that platform
+  admins alone can write to.
+- **Whoever can create or change a `ProviderConfig` can make the provider send any Secret of that
+  namespace to the server.** Grant that right only to whoever may use every Secret there.
+- **Let only cluster admins write `ClusterProviderConfig`s,** which can name a Secret in any namespace.
+
+Before you narrow the list, replace a key or delete a config, read
+[Provider configs and who may use them](docs/operation.md#provider-configs-and-who-may-use-them): the
+order of the steps matters, and deleting a config does not revoke its key.
 
 ## Use
 
@@ -156,49 +122,20 @@ environment variable or a file of the server instead.
 
 ## Deleting
 
-Deleting a `Setting` changes nothing in Stalwart: the object keeps its last values. A singleton
-cannot be deleted, and the provider never deletes another object either, because that can lose data:
-delete it in Stalwart yourself. The `Setting`'s deletion never waits on the server, so it finishes even when the
-server, the provider config or the key is gone. To restore a default, set it explicitly in a
-`Setting` whose management policies let it write, and wait until the `Setting` is up to date for
-that change before you take its write access away or delete it: its `Synced` condition is `True`
-with an `observedGeneration` equal to the new `metadata.generation`, `status.atProvider.differs`
-is empty and no reload is pending. An older status can still say up to date, and then the
-provider may never write the default; when the spec already held the default, check the value in
-Stalwart itself, as when you
-[take a change back](docs/settings.md#take-a-change-back). As there, the checks also pass when another writer
-stored the default without reloading, so unless you know the provider wrote it, reload the
-server's settings yourself before you make the `Setting` Observe-only or delete it.
+**Deleting a `Setting` changes nothing in Stalwart:** the object keeps its last values. To restore a
+default, set it explicitly first.
 
-The provider forgets a reload it still owes when its `Setting` is deleted. Before you delete a
-`Setting`, take its write access away: make it Observe-only, wait until the
-`Synced` condition's `observedGeneration` equals its `metadata.generation`, and then check that
-`status.atProvider.reloadPending` is not `true`. Otherwise, reload the server's settings yourself
-after the deletion.
+The provider forgets a reload it still owes when its `Setting` is deleted, so make the `Setting`
+Observe-only first and wait until no reload is pending. [Deleting](docs/operation.md#deleting) has the
+exact steps.
 
 ## Operate
 
-The provider polls each resource every 5 minutes by default (`--poll`). Observing a `Setting` costs
-one request, to read the singleton, or two with `match`, to list the objects and read them. A change
-reads the object again right before writing, updates it, and reloads the settings: four requests in
-all for a singleton and six with `match`; before the update and after the
-reload it also writes the `Setting`'s status to Kubernetes.
+**Do not change `--server-url` or a key on its own to move to another server:** the provider would send
+one server's key to the other. Follow [Move the provider to another server](docs/move-server.md).
 
-Leader election is on by default (`--leader-election`), so only one provider pod writes and reloads
-at a time, even while a rollout runs an old and a new pod side by side. A stopping pod gives up the
-lease at once. Turn it off only to run the provider outside a cluster, as `make run` does, and
-stop every other provider instance for that server first: without the lease, two instances write
-side by side and can remove each other's keys.
-
-The provider reads a key Secret directly when it needs it and caches no Secrets, so no other Secret
-enters its memory; `--enable-secret-cache` turns on a cache of every Secret it may list. It logs no
-API key, property value, request URL or body, and puts none in conditions or events; a refused
-change names the error type and the refused properties, never the server's description, which may
-quote a value.
-
-Do not change `--server-url` or a key on its own to move to another server: the provider would send
-one server's key to the other. Follow
-[Move the provider to another server](docs/move-server.md).
+[Operate](docs/operation.md#operate) covers polling, the number of requests, leader election and what
+the provider logs.
 
 ## Contribute
 
