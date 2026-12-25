@@ -209,6 +209,26 @@ func SetupGated(mgr ctrl.Manager, o controller.Options, k Kind) error {
 
 // Setup adds a controller that reconciles the kind's managed resources.
 func Setup(mgr ctrl.Manager, o controller.Options, k Kind) error {
+	if o.MetricOptions != nil && o.MetricOptions.MRStateMetrics != nil {
+		stateMetricsRecorder := statemetrics.NewMRStateRecorder(
+			mgr.GetClient(), o.Logger, o.MetricOptions.MRStateMetrics, k.List, o.MetricOptions.PollStateMetricInterval,
+		)
+		if err := mgr.Add(stateMetricsRecorder); err != nil {
+			return errors.Wrapf(err, "cannot register MR state metrics recorder for %s", k.GroupKind)
+		}
+	}
+
+	name := managed.ControllerName(k.GroupKind)
+	return ctrl.NewControllerManagedBy(mgr).
+		Named(name).
+		WithOptions(o.ForControllerRuntime()).
+		WithEventFilter(resource.DesiredStateChanged()).
+		For(k.Object).
+		Complete(ratelimiter.NewReconciler(name, newReconciler(mgr, o, k), o.GlobalRateLimiter))
+}
+
+// newReconciler returns the managed reconciler that Setup uses for the kind.
+func newReconciler(mgr ctrl.Manager, o controller.Options, k Kind) *managed.Reconciler {
 	name := managed.ControllerName(k.GroupKind)
 
 	opts := []managed.ReconcilerOption{
@@ -234,23 +254,8 @@ func Setup(mgr ctrl.Manager, o controller.Options, k Kind) error {
 	if o.MetricOptions != nil {
 		opts = append(opts, managed.WithMetricRecorder(o.MetricOptions.MRMetrics))
 	}
-	if o.MetricOptions != nil && o.MetricOptions.MRStateMetrics != nil {
-		stateMetricsRecorder := statemetrics.NewMRStateRecorder(
-			mgr.GetClient(), o.Logger, o.MetricOptions.MRStateMetrics, k.List, o.MetricOptions.PollStateMetricInterval,
-		)
-		if err := mgr.Add(stateMetricsRecorder); err != nil {
-			return errors.Wrapf(err, "cannot register MR state metrics recorder for %s", k.GroupKind)
-		}
-	}
 
-	r := managed.NewReconciler(mgr, resource.ManagedKind(k.GVK), opts...)
-
-	return ctrl.NewControllerManagedBy(mgr).
-		Named(name).
-		WithOptions(o.ForControllerRuntime()).
-		WithEventFilter(resource.DesiredStateChanged()).
-		For(k.Object).
-		Complete(ratelimiter.NewReconciler(name, r, o.GlobalRateLimiter))
+	return managed.NewReconciler(mgr, resource.ManagedKind(k.GVK), opts...)
 }
 
 // newFinalizer returns the finalizer of managed resources. Unlike the default
