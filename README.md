@@ -37,6 +37,8 @@ spec:
 
 ## Install
 
+Browse published package versions on the [Upbound Marketplace](https://marketplace.upbound.io/providers/devantler-tech/provider-stalwart).
+
 You need a Kubernetes cluster with Crossplane v2 installed and a Stalwart 1.x server the provider
 can reach. Download [`examples/install.yaml`](examples/install.yaml), which names a recent
 [release](https://github.com/devantler-tech/provider-stalwart/releases), change the server URL to
