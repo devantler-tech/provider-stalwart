@@ -242,6 +242,28 @@ be reloaded, that a request to the server failed, or the provider pod has stoppe
 been writing, check the stored settings in the web administration, and reload them yourself once
 the server has settled.
 
+### Avoid overlapping edits
+
+The provider serializes its own writes. When it merges object keys, it rereads the property,
+merges the keys from the `Setting` into the value it read, and sends the whole property. If another
+writer, such as Stalwart's web administration, changes a key after that read and before the write,
+the provider can overwrite the edit even if the `Setting` leaves that key out. In Stalwart v1.4.0,
+a singleton read returns no JMAP state token and a singleton update does not enforce `ifInState`.
+The write can succeed, and the `Setting` can report `Synced` while a key it leaves out has the old
+value.
+
+Use the provider or an external tool as the sole writer for each managed property. Make changes
+to a provider-managed property through its `Setting` manifests, including changes to nested keys.
+To hand a property over to the web administration, set `spec.managementPolicies: [Observe]` on
+every `Setting` that writes the property and follow the write-access checks above before making
+the manual edit. Before restoring write access, record any manual edits to keys the provider
+manages in the manifests.
+
+If an edit was lost, check the whole stored property in Stalwart and restore the intended keys
+through the chosen writer. To restore them through the provider, declare them in the `Setting`. If
+you restore them through the web administration, check what the server stores before reloading its
+settings.
+
 ## Take a change back
 
 A reload activates every setting the server stores, whoever sends it. While a `Setting` still owes
@@ -280,9 +302,8 @@ A `Setting` that sets another `@type` replaces the whole value at that level, th
 nested object, the other `Setting`'s keys in it included, so give a variant and the keys that
 depend on it to one `Setting`. An array is always written whole, with everything inside it, so
 give each array to one `Setting` too, and each expression's `match` object and each set: they are
-written whole, so two `Setting`s that each set some branches or members undo each other. The
-provider cannot hold off other writers, such as the web administration: a change another writer makes to an unmanaged key of a managed
-property, between the provider's read and its write, can be lost.
+written whole, so two `Setting`s that each set some branches or members undo each other. For edits
+outside the provider, see [Avoid overlapping edits](#avoid-overlapping-edits).
 
 ## Keep secrets out of a value
 
