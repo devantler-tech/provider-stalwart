@@ -118,9 +118,10 @@ kubectl create namespace mail
 ```
 
 [The `Setting` resource](docs/settings.md) explains how to pick one of several objects, refer to
-another object, use a secret, take a change back, and only observe. Read it before you manage a
-property that more than one `Setting` or person changes. Never put a secret in `value`: name an
-environment variable or a file of the server instead.
+another object, use a secret, take a change back, and only observe. Give each managed property one
+writer across Crossplane and Stalwart's web administration. See
+[Avoid overlapping edits](docs/settings.md#avoid-overlapping-edits) before sharing or handing off a
+property. Never put a secret in `value`: name an environment variable or a file of the server instead.
 
 ## Deleting
 
