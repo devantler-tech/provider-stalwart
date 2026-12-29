@@ -293,6 +293,14 @@ func TestAFullTypeGetsNoMoreObjects(t *testing.T) {
 	if _, err := ext(c).Create(ctx, matched(`{"name": "submissions"}`, `{}`)); err == nil || slices.Contains(srv.Calls, listenerSet) {
 		t.Errorf("Create in a full type: error %v, want an error and no write", err)
 	}
+	missing := matched(`{"name": "submissions"}`, `{}`)
+	missing.SetManagementPolicies(xpv2.ManagementPolicies{xpv2.ManagementActionObserve})
+	for _, n := range []int{maxManaged, stalwart.MaxObjects} {
+		fill(n)
+		if obs, err := ext(c).Observe(ctx, missing); err != nil || obs.ResourceExists || sets(srv.Calls) != 0 {
+			t.Errorf("Observe-only with %d objects = %+v, %v, want missing and no writes", n, obs, err)
+		}
+	}
 	fill(stalwart.MaxObjects + 1)
 	if _, err := ext(c).Observe(ctx, matched(`{"name": "imaps"}`, `{}`)); err == nil {
 		t.Error("Observe read a type with more objects than the client lists")
