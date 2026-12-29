@@ -146,6 +146,7 @@ func (e *external) Observe(ctx context.Context, cr *v1alpha1.Setting) (managed.E
 		return managed.ExternalObservation{}, err
 	}
 	if live == nil {
+		cr.SetConditions(xpv2.Unavailable().WithMessage("No object matches spec.forProvider.match."))
 		cr.Status.AtProvider = v1alpha1.SettingObservation{ReloadPending: pending}
 		return managed.ExternalObservation{}, unenforced(cr, errMissing)
 	}
@@ -239,7 +240,7 @@ func (e *external) read(ctx context.Context, cr *v1alpha1.Setting) (want map[str
 		return nil, nil, err
 	}
 	if p.Match != nil {
-		live, err = e.matched(ctx, p, want)
+		live, err = e.matched(ctx, cr, want)
 		return want, live, err
 	}
 	raw, err := e.client.GetSingleton(ctx, p.Object)
@@ -391,7 +392,8 @@ func substituted(value any, placeholder, id string) (any, int) {
 //
 // A value that changes what match names is refused before the object is read:
 // it would stop matching, and the next reconcile would create another.
-func (e *external) matched(ctx context.Context, p v1alpha1.SettingParameters, want map[string]any) (*found, error) {
+func (e *external) matched(ctx context.Context, cr *v1alpha1.Setting, want map[string]any) (*found, error) {
+	p := cr.Spec.ForProvider
 	match, err := matching(p.Match)
 	if err != nil {
 		return nil, err
@@ -400,7 +402,7 @@ func (e *external) matched(ctx context.Context, p v1alpha1.SettingParameters, wa
 		return nil, errors.New(errConflict)
 	}
 	live, count, err := e.find(ctx, p.Object, match)
-	if err == nil && live == nil && count >= maxManaged {
+	if err == nil && live == nil && count >= maxManaged && allowed(cr, xpv2.ManagementActionCreate) {
 		return nil, errors.Errorf(errFull, p.Object, maxManaged)
 	}
 	return live, err
