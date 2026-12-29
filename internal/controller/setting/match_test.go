@@ -60,6 +60,42 @@ func TestAMatchPicksOneObject(t *testing.T) {
 	}
 }
 
+func TestObserveOnlyTracksReadinessWhenAMatchedListenerDisappears(t *testing.T) {
+	srv, c := listeners(t)
+	cr := matched(`{"name": "imaps"}`, `{}`)
+	cr.SetManagementPolicies(xpv2.ManagementPolicies{xpv2.ManagementActionObserve})
+	check := func(exists bool, want xpv2.Condition) {
+		t.Helper()
+		obs, err := ext(c).Observe(t.Context(), cr)
+		if err != nil || obs.ResourceExists != exists {
+			t.Fatalf("Observe = %+v, %v, want exists %t", obs, err, exists)
+		}
+		if got := cr.GetCondition(xpv2.TypeReady); !got.Equal(want) {
+			t.Errorf("Ready = %+v, want %+v", got, want)
+		}
+	}
+	check(true, xpv2.Available())
+	srv.Lock()
+	srv.HideTotal = true
+	srv.Unlock()
+	if _, err := ext(c).Observe(t.Context(), cr); err == nil || !cr.GetCondition(xpv2.TypeReady).Equal(xpv2.Available()) {
+		t.Error("an incomplete list should fail observation and keep the last known availability")
+	}
+	srv.Lock()
+	srv.HideTotal = false
+	listener := srv.Keyed[listenerType]["b"]
+	delete(srv.Keyed[listenerType], "b")
+	srv.Unlock()
+	check(false, xpv2.Unavailable().WithMessage("No object matches spec.forProvider.match."))
+	srv.Lock()
+	srv.Keyed[listenerType]["c"] = listener
+	srv.Unlock()
+	check(true, xpv2.Available())
+	if sets(srv.Calls) != 0 {
+		t.Errorf("Observe wrote or reloaded: %v", srv.Calls)
+	}
+}
+
 func TestAnUpdateReachesOnlyTheMatchedObject(t *testing.T) {
 	srv, c := listeners(t)
 	if _, err := ext(c).Update(context.Background(), matched(`{"name": "imaps"}`, `{"useTls": false}`)); err != nil {

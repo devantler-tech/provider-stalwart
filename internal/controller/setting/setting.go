@@ -146,6 +146,7 @@ func (e *external) Observe(ctx context.Context, cr *v1alpha1.Setting) (managed.E
 		return managed.ExternalObservation{}, err
 	}
 	if live == nil {
+		cr.SetConditions(xpv2.Unavailable().WithMessage("No object matches spec.forProvider.match."))
 		cr.Status.AtProvider = v1alpha1.SettingObservation{ReloadPending: pending}
 		return managed.ExternalObservation{}, unenforced(cr, errMissing)
 	}
