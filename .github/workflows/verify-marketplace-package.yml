@@ -1,0 +1,53 @@
+---
+# cspell:words alnum redir
+name: Verify Marketplace package assets
+
+"on":
+  pull_request:
+    paths:
+      - .github/workflows/verify-marketplace-package.yml
+      - extensions/**
+      - scripts/verify-marketplace-package.sh
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-marketplace-assets:
+    name: Verify assets in a disposable registry
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up container builder
+        uses: devantler-tech/.github/actions/setup-container-builder@67b688ab70877a621539d65ab3cf9ef4973387f2 # v28.22.11
+        with:
+          buildx-version: v0.39.1
+          cache-binary: "true"
+
+      - name: Verify the Upbound CLI bundle
+        shell: bash
+        env:
+          # The Linux amd64 bundle and checksum are from Upbound's formula.
+          # https://github.com/upbound/homebrew-tap/blob/d1b90cad8b08dda242a9ea3b2e32da9f041019fa/Formula/up.rb
+          UP_BUNDLE_URL: https://cli.upbound.io/stable/v0.56.0/bundle/linux_amd64/up.tar.gz
+          UP_BUNDLE_SHA256: 933962be3af2793dd1145bfe5101dd75e25271136ac916544d1af39993d160af
+        run: |
+          tool_dir="${RUNNER_TEMP}/marketplace-up"
+          mkdir -p "$tool_dir"
+          bundle="${tool_dir}/up.tar.gz"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --retry 2 --max-time 60 --output "$bundle" "$UP_BUNDLE_URL"
+          printf '%s  %s\n' "$UP_BUNDLE_SHA256" "$bundle" | sha256sum --check
+          member=$(tar -tzf "$bundle" | grep -Ex '(\./)?([[:alnum:]_.-]+/)?up')
+          tar -xOzf "$bundle" -- "$member" > "${tool_dir}/up"
+          chmod 0755 "${tool_dir}/up"
+
+      - name: Verify the Marketplace package and its copy
+        shell: bash
+        run: bash scripts/verify-marketplace-package.sh "${RUNNER_TEMP}/marketplace-up/up"

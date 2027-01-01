@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="title">
+  <title id="title">Envelope on a delivery route</title>
+  <rect x="1" y="1" width="62" height="62" rx="14" fill="#15383d"/>
+  <path d="M10 45h11m-3 8h19a11 11 0 0 0 10-6" fill="none" stroke="#f9be70" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="10" cy="53" r="2" fill="#f9be70"/>
+  <rect x="21" y="16" width="33" height="26" rx="4" fill="#fff1d7"/>
+  <path d="m23 20 12 10a4 4 0 0 0 5 0l12-10M24 39l8-8m19 8-8-8" fill="none" stroke="#15383d" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
