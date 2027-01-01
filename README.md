@@ -140,6 +140,12 @@ one server's key to the other. Follow [Move the provider to another server](docs
 [Operate](docs/operation.md#operate) covers polling, the number of requests, leader election and what
 the provider logs.
 
+## Maintainer and integration help
+
+[Devantler Tech](https://devantler.tech/about/) maintains this provider. For help connecting your
+mail server's settings to your other systems, see its
+[systems integration service](https://devantler.tech/integrations/).
+
 ## Contribute
 
 Build and test with `make` (see [`AGENTS.md`](AGENTS.md) for the layout and the checks a change must
