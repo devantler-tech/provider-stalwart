@@ -52,7 +52,8 @@ kubectl get providers.pkg.crossplane.io provider-stalwart
 ```
 
 The provider is ready when the last command shows `INSTALLED` and `HEALTHY` as `True` and its
-pod stays `Ready` without restarting.
+pod stays `Ready` without restarting. You can [verify the package](#verify-the-package-before-installing)
+before applying the file.
 
 The provider sends its API keys only to the server its `--server-url` argument names, which the example
 sets through a `DeploymentRuntimeConfig`. The URL must use `https`. **Let only cluster admins write the
@@ -72,6 +73,27 @@ spec:
   activate:
     - "*.stalwart.m.crossplane.io"
 ```
+
+### Verify the package before installing
+
+After downloading `install.yaml`, use [Cosign](https://docs.sigstore.dev/cosign/system_config/installation/)
+3 to check the package against the GitHub workflow that signed its release:
+
+```sh
+package=$(awk '
+  $1 == "package:" &&
+  $2 ~ "^ghcr[.]io/devantler-tech/provider-stalwart:v[0-9]+[.][0-9]+[.][0-9]+$" {print $2}
+' install.yaml)
+version=${package##*:}
+test -n "$version" && cosign verify \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity "https://github.com/devantler-tech/provider-stalwart/.github/workflows/publish-provider-package.yml@refs/tags/$version" \
+  "$package"
+```
+
+After verification succeeds, take `docker-manifest-digest` from Cosign's output. Replace `:<version>`
+at the end of `spec.package` in `install.yaml` with `@<digest>`. Set `--server-url` and apply the file
+as above to install the exact package you verified.
 
 ## Configure
 
